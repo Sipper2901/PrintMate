@@ -191,6 +191,11 @@ class Base extends HTMLElement {
     return n.toLocaleString(this._hass.language || "en", { maximumFractionDigits: digits });
   }
 
+  /** Et tal til et felt, uden punktum ved tusinder. Ellers bliver 1.000 læst som 1. */
+  plain(n, digits = 2) {
+    return n.toLocaleString(this._hass.language || "en", { maximumFractionDigits: digits, useGrouping: false });
+  }
+
   money(n) {
     const currency = (this._hass.config && this._hass.config.currency) || "DKK";
     return n.toLocaleString(this._hass.language || "en", { style: "currency", currency, minimumFractionDigits: 2 });
@@ -437,14 +442,24 @@ class PrintMatePanel extends Base {
     const loaded = (id) => ((this.data.printers.find((x) => x.id === id) || {}).slots || []).find(Boolean) || "";
     const first = this.data.printers[0] ? this.data.printers[0].id : "";
     const use = p.use && p.use.length ? p.use : [{ spool: loaded(isNew ? first : p.printer), grams: "" }];
-    const local = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+    const local = (at) => new Date(at - new Date(at).getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
     this.open(`${this.head(this.t(isNew ? "addPrint" : "editPrint"))}<form>
       ${this.field("name", p.name, 'maxlength="200"')}
-      ${isNew ? `<label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], first)}</select></label><div class="two">${this.field("started", local, 'type="datetime-local" required')}${this.field("hours", "", 'inputmode="decimal"')}</div>` : ""}
+      ${isNew ? `<label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], first)}</select></label><div class="two">${this.field("started", local(Date.now()), 'type="datetime-local" required')}${this.field("hours", "", 'inputmode="decimal"')}</div>` : ""}
       <label>${this.t("outcome")}<select name="outcome">${this.options([["done", say(this.lang, "done")], ["failed", say(this.lang, "failed")]], p.outcome || "done")}</select></label>
       <h3>${this.t("usedFilament")}</h3><div class="lines">${use.map((u) => this.useLine(u.spool, u.grams)).join("")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div>
       ${isNew ? "" : `<div class="acts"><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}" data-back="1">${this.t("removeBack")}</button><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}">${this.t("removeKeep")}</button></div>`}</form>`);
+    if (isNew) {
+      // Printet er lige blevet færdigt, indtil man selv vælger en anden start
+      const { started, hours } = this.dialog.querySelector("form").elements;
+      let chosen = false;
+      started.addEventListener("input", () => (chosen = true));
+      hours.addEventListener("input", () => {
+        const n = toNumber(hours.value) || 0;
+        if (!chosen && n >= 0 && n <= 1440) started.value = local(Date.now() - n * 36e5);
+      });
+    }
     this.onSave = async (data) => {
       const row = { name: data.get("name"), outcome: data.get("outcome"), use: this.lines(data) };
       let ok;
@@ -468,7 +483,7 @@ class PrintMatePanel extends Base {
       <label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], printer ? printer.id : "")}</select></label>
       <div class="lines">${this.useLine(printer ? printer.slots.find(Boolean) || "" : "")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
       <div class="two">${this.field("hours", "", 'inputmode="decimal"')}${this.field("count", 1, 'type="number" min="1" max="10000"')}</div>
-      <details><summary>${this.t("business")}</summary><div class="two">${["labour", "minutes", "profit", "waste", "vat"].map((k) => this.field(k, this.num(s[k]), 'inputmode="decimal"')).join("")}</div>${this.admin ? `<button class="btn" type="button" data-act="remember" style="margin-top:10px">${this.t("remember")}</button>` : ""}</details>
+      <details><summary>${this.t("business")}</summary><div class="two">${["labour", "minutes", "profit", "waste", "vat"].map((k) => this.field(k, this.plain(s[k]), 'inputmode="decimal"')).join("")}</div>${this.admin ? `<button class="btn" type="button" data-act="remember" style="margin-top:10px">${this.t("remember")}</button>` : ""}</details>
       <div class="card" id="result" style="margin-top:14px"></div>
       <div id="keep" hidden><button class="btn go" type="button" data-act="save-job">${this.t("saveJob")}</button><br><small>${this.t("saveJobHint")}</small></div></form>
       ${this.data.jobs.length ? `<h2>${this.t("jobs")}</h2>${this.data.jobs.slice(0, 20).map((j) => `<div class="row" style="flex-wrap:nowrap"><button class="link t" data-act="use-job" data-id="${esc(j.id)}"><b>${esc(j.name)}</b><small>${esc(this.g(j.grams.reduce((a, b) => a + b, 0)))}${j.seconds ? ` · ${esc(this.hours(j.seconds / 3600))}` : ""}</small></button><button class="x" data-act="remove_job" data-id="${esc(j.id)}" aria-label="${this.t("remove")}">✕</button></div>`).join("")}` : ""}`;
@@ -520,7 +535,7 @@ class PrintMatePanel extends Base {
     const slots = p ? p.slots : [];
     const only = used.length === 1 && slots.filter(Boolean).length === 1 ? slots.find(Boolean) : "";
     form.querySelector(".lines").innerHTML = used.map(([i, g]) => this.useLine(only || slots[(found.slots || [])[i] ?? i] || "", g)).join("");
-    form.elements.hours.value = found.seconds ? this.num(found.seconds / 3600, 2) : "";
+    form.elements.hours.value = found.seconds ? this.plain(found.seconds / 3600) : "";
     this.sliced = { name: found.name, seconds: found.seconds, grams: found.grams, slots: found.slots, order: used.map(([i]) => i) };
     form.querySelector("#calc-err").textContent = found.name;
     form.querySelector("#keep").hidden = false;
@@ -754,7 +769,7 @@ class PrintMatePanel extends Base {
     const prices = this.entities(s.price, (x) => x.entity_id.startsWith("sensor.") && /\/(k|M)Wh$/i.test(x.attributes.unit_of_measurement || ""));
     this.open(`${this.head(this.t("settings"))}<form>
       <label>⚡ ${this.t("power")}<select name="price">${this.options([["", say(this.lang, "fixedRate")], ...prices], s.price)}</select></label><small>${this.t("powerHint")}</small>
-      ${this.field("kwh", this.num(s.kwh, 4), 'inputmode="decimal"')}
+      ${this.field("kwh", this.plain(s.kwh, 4), 'inputmode="decimal"')}
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>
       <h3>${this.t("backup")}</h3><button class="btn" data-act="backup">💾 ${this.t("backupOpen")}</button>`);

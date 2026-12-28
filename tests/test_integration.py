@@ -130,3 +130,12 @@ async def test_backup_og_rettigheder(
     guest = await hass_ws_client(hass, hass_read_only_access_token)
     assert (await ask(guest, "printer", {"printer": {}}))["error"]["code"] == "admin"
     assert (await ask(guest, "spool", {"spool": {"name": "B"}}))["success"]
+
+
+async def test_elpris_i_cents(hass, entry) -> None:
+    mate = entry.runtime_data
+    mate.book.set_settings({"price": "sensor.pris"})
+    for unit in ("cents/kWh", "¢/kWh", "øre/kWh"):
+        hass.states.async_set("sensor.pris", "250", {"unit_of_measurement": unit})
+        mate._read_price()
+        assert mate.book.price_now == 2.5

@@ -43,6 +43,8 @@ SAY = {
     "left": ("Der er ca. {grams} g tilbage.", "About {grams} g left."),
 }
 
+CENTS = ("øre", "öre", "ore", "ct", "cent", "cents", "c", "p", "gr", "¢")
+
 type PrintMateEntry = ConfigEntry[PrintMate]
 
 
@@ -122,7 +124,7 @@ class PrintMate:
             money, _, energy = unit.partition("/")
             if energy.strip() == "mwh":
                 value /= 1000
-            if money.strip() in ("øre", "öre", "ct", "cent", "p", "c", "gr"):
+            if money.strip() in CENTS:
                 value /= 100
         self.book.price_now = value
 
@@ -224,7 +226,7 @@ class PrintMate:
         grams = round(sum(u["grams"] for u in row["use"]), 1)
         data = {**{k: row[k] for k in keep}, "grams": grams, "cost": total(row)}
         self.hass.bus.async_fire(EVENT_DONE, data)
-        if self.book.printers[key]["tell"]:
+        if (printer := self.book.printers.get(key)) and printer["tell"]:
             name = row["name"] or self.say("print")
             start, end = (datetime.fromisoformat(row[k]) for k in ("start", "end"))
             minutes = round((end - start).total_seconds() / 60)
@@ -238,8 +240,8 @@ class PrintMate:
         await self.tell_low()
 
     async def tell_low(self) -> None:
-        for key in self.book.low():
-            spool = self.book.spools[key]
+        # Kopier, for en rulle kan blive fjernet, mens en besked bliver sendt
+        for key, spool in [(k, dict(self.book.spools[k])) for k in self.book.low()]:
             title = self.say("low", spool=spool["name"])
             text = self.say("left", grams=max(round(spool["left"]), 0))
             await self._push(title, text, f"printmate-spool-{key}")
