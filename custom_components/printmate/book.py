@@ -21,8 +21,10 @@ DENSITY = {
 ENTITIES = ("status", "progress", "file", "usage")
 SETTINGS: dict[str, Any] = {
     "price": "", "kwh": 2.5, "phones": [], "labour": 0.0, "minutes": 0.0, "profit": 50.0,
-    "waste": 5.0, "vat": 25.0,
+    "waste": 5.0, "vat": 25.0, "auto_shop": True,
 }  # fmt: skip
+MAX_WAIT = 20  # planlagte starter
+LATE = timedelta(hours=6)  # så gammel en plan bliver ikke sagt
 GONE = timedelta(minutes=30)  # så længe må en printer være væk, før printet regnes for slut
 CALM = timedelta(minutes=2)  # nogle printere siger kort "ledig" midt i et print
 GAP = timedelta(minutes=5)
@@ -83,8 +85,18 @@ class Book:
         self.printers: dict[str, dict[str, Any]] = data.get("printers") or {}
         self.prints: list[dict[str, Any]] = data.get("prints") or []
         self.jobs: dict[str, dict[str, Any]] = data.get("jobs") or {}  # filer fra sliceren
+        # Prints, der venter på billig strøm: {id, name, at}
+        self.waiting: list[dict[str, Any]] = data.get("waiting") or []
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         self.price_now: float | None = None  # elprisen, når den kommer fra en sensor
+        for spool in self.spools.values():
+            spool.setdefault("shopped", False)
+        for key, printer in self.printers.items():
+            if not printer.get("total"):  # fra før der blev talt: begynd med det, der huskes
+                printer["total"] = {"runs": 0, "hours": 0.0}
+                for row in self.prints:
+                    if row["printer"] == key:
+                        self._tally(row, 1)
 
     @property
     def rate_now(self) -> float:
@@ -96,6 +108,7 @@ class Book:
             "printers": self.printers,
             "prints": self.prints,
             "jobs": self.jobs,
+            "waiting": self.waiting,
             "settings": self.settings,
         }
 
@@ -128,11 +141,12 @@ class Book:
             "low": _number(raw.get("low"), 0, 100_000),
             "note": str(raw.get("note") or "").strip()[:500],
             "told": bool(old.get("told")),
+            "shopped": bool(old.get("shopped")),
         }
         if row["low"] is None:
             row["low"] = 100.0
         if row["left"] > row["low"]:
-            row["told"] = False
+            row.update(told=False, shopped=False)
         key = key or new_id()
         self.spools[key] = row
         return key
@@ -180,6 +194,7 @@ class Book:
             "slots": slots or [""],
             "tell": bool(raw.get("tell")),
             "run": old.get("run"),
+            "total": old.get("total") or {"runs": 0, "hours": 0.0},
             "last": old.get("last") if meter == old.get("meter") else None,
         }
         key = key or new_id()
@@ -461,7 +476,19 @@ class Book:
         self._take(use, 1)
         row["use"] = use
         self.prints = [*self.prints, row][-MAX_PRINTS:]
+        self._tally(row, 1)
         return row
+
+    def _tally(self, row: Mapping[str, Any], sign: int) -> None:
+        """Hvor meget printeren har kørt i alt, også når gamle prints ryger ud af listen."""
+        if (printer := self.printers.get(row["printer"])) is None:
+            return
+        time = (_time(row["end"]) - _time(row["start"])) / timedelta(hours=1)
+        total = printer["total"]
+        printer["total"] = {
+            "runs": max(0, total["runs"] + sign),
+            "hours": round(max(0.0, total["hours"] + sign * time), 2),
+        }
 
     def _uses(self, raw: Any) -> list[dict[str, Any]]:
         if not isinstance(raw, list) or len(raw) > MAX_SLOTS:
@@ -512,6 +539,7 @@ class Book:
         row = self.find_print(key)
         if back:
             self._take(row["use"], -1)
+            self._tally(row, -1)
         self.prints = [p for p in self.prints if p["id"] != key]
 
     def low(self) -> list[str]:
@@ -523,6 +551,41 @@ class Book:
             if spool["left"] > spool["low"]:
                 spool["told"] = False
         return found
+
+    def to_buy(self) -> list[str]:
+        """Næsten tomme ruller, der ikke ligger en fyldt magen til. Hver kun én gang."""
+        for spool in self.spools.values():
+            if spool["left"] > spool["low"]:
+                spool["shopped"] = False
+        kind = {k: (s["material"], s["name"].casefold()) for k, s in self.spools.items()}
+        full = {kind[k] for k, s in self.spools.items() if s["left"] > s["low"]}
+        done = {kind[k] for k, s in self.spools.items() if s["shopped"]}
+        found: dict[Any, str] = {}
+        for key, spool in self.spools.items():
+            if spool["left"] <= spool["low"] and kind[key] not in full | done:
+                found.setdefault(kind[key], key)
+        return list(found.values())
+
+    # --- vent på billig strøm --------------------------------------------------------------
+
+    def wait(self, name: Any, at: datetime, now: datetime) -> str:
+        if not now - timedelta(minutes=1) <= at <= now + timedelta(days=7):
+            raise BookError("time")
+        if len(self.waiting) >= MAX_WAIT:
+            raise BookError("full")
+        row = {"id": new_id(), "name": _text(name, 200), "at": _iso(at)}
+        self.waiting = sorted([*self.waiting, row], key=lambda r: r["at"])
+        return row["id"]
+
+    def stop_waiting(self, key: str) -> None:
+        self.waiting = [r for r in self.waiting if r["id"] != key]
+
+    def ready(self, now: datetime) -> list[dict[str, Any]]:
+        """Prints, hvor strømmen er billig nu. For gamle bliver bare fjernet."""
+        found = [r for r in self.waiting if _time(r["at"]) <= now]
+        if found:
+            self.waiting = [r for r in self.waiting if r not in found]
+        return [r for r in found if now - _time(r["at"]) < LATE]
 
     # --- indstillinger, backup og tal ------------------------------------------------------
 
@@ -538,6 +601,8 @@ class Book:
         for name, top in {**tops, "vat": 100}.items():
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
+        if "auto_shop" in raw:
+            new["auto_shop"] = raw["auto_shop"] is True
         self.settings = new
 
     @classmethod
@@ -554,7 +619,12 @@ class Book:
             for key, printer in raw.printers.items():
                 if not ROW_ID.match(key):
                     raise BookError("backup")
-                book.printers[key] = book.printers.pop(book.save_printer({**printer, "id": ""}))
+                new = book.printers.pop(book.save_printer({**printer, "id": ""}))
+                new["total"] = {
+                    "runs": int(_number(printer["total"]["runs"], 0, 1e7) or 0),
+                    "hours": _number(printer["total"]["hours"], 0, 1e7) or 0.0,
+                }
+                book.printers[key] = new
             for job in raw.jobs.values():
                 book.save_job(job)
             book.prints = [_print(p) for p in raw.prints[-MAX_PRINTS:]]
@@ -614,7 +684,11 @@ class Book:
                 }
             )
         spools = [
-            {**{k: v for k, v in s.items() if k != "told"}, "id": k, "left": max(s["left"], 0)}
+            {
+                **{k: v for k, v in s.items() if k != "told"},
+                "id": k,
+                "left": max(s["left"], 0),
+            }
             for k, s in self.spools.items()
         ]
         return {
@@ -622,6 +696,7 @@ class Book:
             "spools": sorted(spools, key=lambda s: (s["material"], s["name"].casefold())),
             "prints": [{**p, "cost": total(p)} for p in reversed(self.prints[-100:])],
             "jobs": [{**j, "id": k} for k, j in reversed(self.jobs.items())],
+            "waiting": self.waiting,
             "settings": self.settings,
             "month": self.month(now, zone),
             "rate": round(self.rate_now, 4),

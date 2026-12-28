@@ -34,6 +34,15 @@ Hvor meget filament der er brugt, kommer fra det første af disse, der findes:
 2. Printerens egen sensor. Bambu Lab og Klipper har sådan en. Mange andre har ikke.
 3. Dig. PrintMate viser printet under *Mangler filament*, og du skriver gram.
 
+## Sammen med de andre Mate-apps
+
+- 🛒 **[MenuMate](https://github.com/Sipper2901/MenuMate):** Næsten tomme ruller kommer selv på indkøbslisten.
+- ⚡ **[WattMate](https://github.com/Sipper2901/WattMate):** Se det billigste tidspunkt til et langt print, og få besked, når det er nu.
+- 🔧 **[FixMate](https://github.com/Sipper2901/FixMate):** Få en opgave efter et antal printtimer, fx smør akserne.
+- 📦 **[PostMate](https://github.com/Sipper2901/PostMate):** Er der filament i pakken, åbner PrintMate med navnet udfyldt.
+
+Du behøver ikke de andre apps. Er en af dem ikke installeret, vises det, der hører til den, slet ikke.
+
 ## Installation
 
 1. Åbn Marketplace (tidligere HACS) i Home Assistant, tryk på de tre prikker, og vælg **Brugerdefinerede repositories**.

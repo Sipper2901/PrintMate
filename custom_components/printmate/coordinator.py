@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -13,14 +13,14 @@ from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, Home
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import printers
+from . import mates, printers
 from .book import ENTITIES, Book, BookError, total
-from .const import EVENT_DONE, SIGNAL, STORAGE_KEY, STORAGE_VERSION
+from .const import DOMAIN, EVENT_DONE, PANEL_URL, SIGNAL, STORAGE_KEY, STORAGE_VERSION
 
 _LOGGER = logging.getLogger(__name__)
 POWER = {"W": 1, "kW": 1000, "MW": 1_000_000}
@@ -40,6 +40,12 @@ SAY = {
     "short": ("{name} har måske ikke nok filament", "{name} may not have enough filament"),
     "missing": ("{spool} mangler ca. {grams} g", "{spool} is about {grams} g short"),
     "low": ("{spool} er næsten tom", "{spool} is almost empty"),
+    "now": ("Start {name} nu", "Start {name} now"),
+    "cheap": ("Nu er strømmen billigst.", "Power is at its cheapest now."),
+    "today_run": ("{name} printer", "{name} is printing"),
+    "today_done": ("færdig ca. kl. {time}", "done around {time}"),
+    "today_wait": ("Start {name}", "Start {name}"),
+    "buy": ("Filament: {name}", "Filament: {name}"),
     "left": ("Der er ca. {grams} g tilbage.", "About {grams} g left."),
 }
 
@@ -57,12 +63,15 @@ class PrintMate:
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._watched: set[str] = set()
         self._stop_watch: CALLBACK_TYPE | None = None
+        self._shopping = False
+        self._shop_again = self.now
 
     async def load(self) -> None:
         self.book = Book(await self.store.async_load())
         self.watch()
         self.entry.async_on_unload(self._unwatch)
         self.entry.async_on_unload(async_track_time_change(self.hass, self._minute, second=0))
+        self.entry.async_on_unload(async_dispatcher_connect(self.hass, mates.APPS, self._mates))
 
     @property
     def now(self) -> datetime:
@@ -74,7 +83,9 @@ class PrintMate:
 
     def public(self) -> dict[str, Any]:
         self._read_price()
-        return self.book.public(self.now, self.zone)
+        data = self.book.public(self.now, self.zone)
+        apps = mates.apps(self.hass, DOMAIN)
+        return {**data, "mates": apps, "can_shop": mates.has(self.hass, "menumate", "shop")}
 
     def say(self, key: str, **values: Any) -> str:
         danish = (self.hass.config.language or "en").startswith("da")
@@ -91,10 +102,134 @@ class PrintMate:
         self.watch()
         await self.store.async_save(self.book.dump())
         self.tell()
+        self.buy()
 
     @callback
     def tell(self) -> None:
         async_dispatcher_send(self.hass, SIGNAL)
+        mates.news(self.hass, DOMAIN)
+
+    # --- de andre Mate-apps ----------------------------------------------------------------
+
+    @callback
+    def join(self) -> None:
+        self.entry.async_on_unload(
+            mates.join(
+                self.hass,
+                DOMAIN,
+                "PrintMate",
+                f"/{PANEL_URL}",
+                today=self.for_today,
+                counts=self.counts,
+            )
+        )
+        self.buy()
+
+    @callback
+    def _mates(self) -> None:
+        async_dispatcher_send(self.hass, SIGNAL)
+        self.buy()
+
+    def for_today(self) -> list[dict[str, Any]]:
+        rows = []
+        for key, printer in self.book.printers.items():
+            if (run := printer["run"]) is None:
+                continue
+            done, progress = self._done_at(run), run["progress"]
+            note = [f"{progress:.0f} %"] if progress is not None else []
+            if done:
+                time = f"{done.astimezone(self.zone):%H:%M}"
+                note.append(self.say("today_done", time=time))
+            rows.append(
+                {
+                    "id": key,
+                    "icon": "🖨️",
+                    "text": self.say("today_run", name=printer["name"]),
+                    "note": ", ".join(note),
+                    "level": "now" if self.book.short(key) else "running",
+                    "url": f"/{PANEL_URL}",
+                    "entities": [e for e in (printer["status"], printer["progress"]) if e],
+                    "devices": [printer["device"]] if printer["device"] else [],
+                }
+            )
+        for wait in self.book.waiting:
+            name = wait["name"] or self.say("print")
+            rows.append(
+                {
+                    "id": wait["id"],
+                    "icon": "🖨️",
+                    "text": self.say("today_wait", name=name),
+                    "level": "today",
+                    "when": wait["at"],
+                    "url": f"/{PANEL_URL}",
+                }
+            )
+        return rows
+
+    def _done_at(self, run: dict[str, Any]) -> datetime | None:
+        """Regnet ud fra, hvor langt printet er nået. Ikke et løfte, og ikke i begyndelsen."""
+        progress = run["progress"]
+        if progress is None or not 5 <= progress < 100:
+            return None
+        start = datetime.fromisoformat(run["start"])
+        return start + (self.now - start) / (progress / 100)
+
+    def counts(self) -> list[dict[str, Any]]:
+        return [
+            {"id": key, "name": p["name"], "unit": unit, "value": p["total"][unit]}
+            for key, p in self.book.printers.items()
+            for unit in ("runs", "hours")
+        ]
+
+    async def best(self, hours: float, kwh: float) -> dict[str, Any] | None:
+        """Den billigste start på et print, når WattMate er her."""
+        found = await mates.call(self.hass, "wattmate", "best", {"hours": hours, "kwh": kwh})
+        if not found:
+            return None
+        return {k: v.isoformat() if isinstance(v, datetime) else v for k, v in found.items()}
+
+    async def shop(self, key: str) -> None:
+        """Sæt filamentet på MenuMates indkøbsliste."""
+        if not await self._shop(key):
+            raise BookError("list")
+        await self.changed()
+
+    async def _shop(self, key: str) -> bool:
+        spool = self.book.spool(key)
+        name = " ".join(x for x in (spool["brand"], spool["material"], spool["name"]) if x)
+        if spool["material"].casefold() in spool["name"].casefold():
+            name = " ".join(x for x in (spool["brand"], spool["name"]) if x)
+        text = self.say("buy", name=name)
+        if not await mates.call(self.hass, "menumate", "shop", "PrintMate", text):
+            return False
+        spool["shopped"] = True
+        return True
+
+    @callback
+    def buy(self) -> None:
+        """Næsten tomme ruller kommer selv på MenuMates liste."""
+        ready = self.book.settings["auto_shop"] and mates.has(self.hass, "menumate", "shop")
+        if not ready or self._shopping or self.now < self._shop_again:
+            return
+        if keys := self.book.to_buy():
+            self._shopping = True
+            self.entry.async_create_background_task(self.hass, self._buy(keys), "printmate shop")
+
+    async def _buy(self, keys: list[str]) -> None:
+        bought = False
+        try:
+            for key in keys:
+                if key not in self.book.spools:
+                    continue
+                if not await self._shop(key):  # listen svarer ikke, så vent lidt
+                    self._shop_again = self.now + timedelta(hours=1)
+                    break
+                bought = True
+        finally:
+            self._shopping = False
+        if bought:
+            await self.store.async_save(self.book.dump())
+            self.tell()
 
     # --- læs enheder -----------------------------------------------------------------------
 
@@ -206,6 +341,11 @@ class PrintMate:
                 if short := self.book.short(key):
                     run["warned"] = True
                     await self._warn(printer, short)
+        if ready := self.book.ready(self.now):
+            await self.changed()
+            for row in ready:
+                title = self.say("now", name=row["name"] or self.say("print"))
+                await self._push(title, self.say("cheap"), f"printmate-wait-{row['id']}")
         running = any(p["run"] for p in self.book.printers.values())
         if running and self.now.minute % 5 == 0:
             await self.changed()
