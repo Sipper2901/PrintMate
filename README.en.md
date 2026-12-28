@@ -34,6 +34,15 @@ The amount of filament used comes from the first of these that exists:
 2. The printer's own sensor. Bambu Lab and Klipper have one. Many others don't.
 3. You. PrintMate shows the print under *Filament missing*, and you enter the grams.
 
+## Together with the other Mate apps
+
+- 🛒 **[MenuMate](https://github.com/Sipper2901/MenuMate):** Almost empty spools go on the shopping list by themselves.
+- ⚡ **[WattMate](https://github.com/Sipper2901/WattMate):** See the cheapest time for a long print, and get a message when it is now.
+- 🔧 **[FixMate](https://github.com/Sipper2901/FixMate):** Get a task after a number of print hours, e.g. oil the rods.
+- 📦 **[PostMate](https://github.com/Sipper2901/PostMate):** Was there filament in the parcel? PrintMate opens with the name filled in.
+
+You don't need the other apps. If one isn't installed, anything that belongs to it isn't shown at all.
+
 ## Installation
 
 1. Open Marketplace (formerly HACS) in Home Assistant, tap the three dots and choose **Custom repositories**.

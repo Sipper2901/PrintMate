@@ -70,6 +70,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PrintMateEntry) -> bool:
     entry.async_on_unload(lambda: frontend.remove_extra_js_url(hass, url))
     hass.data[DOMAIN]["mate"] = mate
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    mate.join()
     mate.tell()  # skærme, der allerede er åbne, får alt nu
     return True
 
@@ -187,7 +188,31 @@ async def _test(mate: PrintMate, data: dict[str, Any]) -> Any:
     return {"sent": await mate.test()}
 
 
+async def _shop(mate: PrintMate, data: dict[str, Any]) -> None:
+    await mate.shop(data["id"])
+
+
+async def _best(mate: PrintMate, data: dict[str, Any]) -> Any:
+    return await mate.best(float(data["hours"]), float(data["kwh"]))
+
+
+async def _wait(mate: PrintMate, data: dict[str, Any]) -> Any:
+    at = dt_util.parse_datetime(str(data["at"]))
+    if at is None:
+        raise BookError("time")
+    return await _save(mate, mate.book.wait(data.get("name"), dt_util.as_utc(at), mate.now))
+
+
+async def _stop_wait(mate: PrintMate, data: dict[str, Any]) -> Any:
+    mate.book.stop_waiting(str(data["id"]))
+    return await _save(mate)
+
+
 ACTIONS: dict[str, Action] = {
+    "shop": _shop,
+    "best": _best,
+    "wait": _wait,
+    "stop_wait": _stop_wait,
     "spool": _spool,
     "remove_spool": _remove_spool,
     "printer": _printer,

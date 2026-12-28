@@ -31,7 +31,7 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .row.late { border-color: #d9822b; }
 .row .t { flex: 1 1 60%; min-width: 0; overflow-wrap: anywhere; }
 .row .t b { display: block; }
-.link { border: 0; background: none; padding: 0; text-align: left; }
+.link { min-height: 44px; border: 0; background: none; padding: 0; text-align: left; }
 .ico { font-size: 1.6rem; }
 .btn { min-height: 44px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
 .btn.go { background: var(--pm); border-color: var(--pm); color: #fff; font-weight: 600; }
@@ -85,7 +85,7 @@ details[open] > summary::before { content: "▾"; }
 .card .top b { display: block; }
 .bar { height: 10px; margin-top: 10px; border-radius: 5px; background: var(--pm-soft); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 5px; background: var(--pm); }
-.dot { flex: none; display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 1px solid #0005; vertical-align: -4px; }
+.dot { flex: none; display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--primary-text-color, #222) 45%, transparent); vertical-align: -4px; }
 .slots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .slots button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border-radius: 22px; border: 1px solid var(--line); background: none; text-align: left; }
 .warn { color: #b35c00; font-weight: 600; }
@@ -189,6 +189,11 @@ class Base extends HTMLElement {
 
   num(n, digits = 2) {
     return n.toLocaleString(this._hass.language || "en", { maximumFractionDigits: digits });
+  }
+
+  /** Et tal til et felt, uden punktum ved tusinder. Ellers bliver 1.000 læst som 1. */
+  plain(n, digits = 2) {
+    return n.toLocaleString(this._hass.language || "en", { maximumFractionDigits: digits, useGrouping: false });
   }
 
   money(n) {
@@ -296,6 +301,7 @@ class PrintMatePanel extends Base {
 
   draw() {
     if (!this._hass) return;
+    this.follow();
     // Beregneren bliver ikke tegnet om, mens der bliver skrevet i den
     if (this.tab === "calc" && this.data && this.main.querySelector("#calc")) return;
     const search = this.shadowRoot.activeElement && this.shadowRoot.activeElement.id === "search";
@@ -319,6 +325,16 @@ class PrintMatePanel extends Base {
     if (this.tab === "calc" && this.data) this.wireCalc();
   }
 
+  /** /printmate?new=PLA sort åbner en ny rulle, fx fra en pakke i PostMate. */
+  follow() {
+    const ask = this.data && location.pathname.startsWith("/printmate") && new URLSearchParams(location.search);
+    if (!ask || !ask.has("new")) return;
+    const name = ask.get("new").slice(0, 80);
+    history.replaceState(history.state, "", location.pathname);
+    const material = Object.keys(DENSITY).find((m) => new RegExp(`\\b${m}\\b`, "i").test(name));
+    setTimeout(() => this.spoolForm({ name, material }));
+  }
+
   // --- nu ---
 
   overview() {
@@ -328,9 +344,11 @@ class PrintMatePanel extends Base {
     if (!printers.length && !spools.length) return `<div class="empty"><div class="ico">🧵</div><p>${this.t("empty")}</p><div class="acts" style="justify-content:center">${add}${addSpool}</div></div>`;
     const missing = prints.filter((p) => !p.use.length).slice(0, 5);
     const low = spools.filter((s) => s.left <= s.low);
+    const { waiting } = this.data;
     return `${printers.map((p) => this.printerCard(p)).join("")}
+      ${waiting.length ? `<h2>${this.t("waitTitle")}</h2>${waiting.map((w) => `<div class="row"><span class="ico" aria-hidden="true">⚡</span><div class="t"><b>${esc(w.name || say(this.lang, "unnamed"))}</b><small>${esc(this.time(w.at))}</small></div><button class="btn" data-act="stop_wait" data-id="${esc(w.id)}">${this.t("cancel")}</button></div>`).join("")}` : ""}
       ${missing.length ? `<h2>${this.t("missing")}</h2><p class="sub">${this.t("missingHint")}</p>${missing.map((p) => `<div class="row"><div class="t"><b>${esc(p.name || say(this.lang, "unnamed"))}</b><small>${esc(this.time(p.start))}</small></div><button class="btn go" data-act="edit-print" data-id="${esc(p.id)}">${this.t("enter")}</button></div>`).join("")}` : ""}
-      ${low.length ? `<h2>${this.t("lowSpools")}</h2>${low.map((s) => `<div class="row">${this.dot(s)}<button class="link t" data-act="edit-spool" data-id="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc([s.material, s.brand].filter(Boolean).join(" · "))} · ${this.t("left", { n: this.num(s.left, 0) })}</small></button></div>`).join("")}` : ""}
+      ${low.length ? `<h2>${this.t("lowSpools")}</h2>${low.map((s) => `<div class="row">${this.dot(s)}<button class="link t" data-act="edit-spool" data-id="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc([s.material, s.brand].filter(Boolean).join(" · "))} · ${this.t("left", { n: this.num(s.left, 0) })}</small></button>${this.data.can_shop ? `<button class="btn" data-act="shop" data-id="${esc(s.id)}">${s.shopped ? `✓ ${this.t("onList")}` : `🛒 ${this.t("shopAdd")}`}</button>` : ""}</div>`).join("")}` : ""}
       <h2>${this.t("month")}</h2><div class="stats"><div class="stat"><b>${month.prints}</b><small>${this.t("mPrints")}</small></div><div class="stat"><b>${esc(this.money(month.cost))}</b><small>${this.t("mCost")}</small></div><div class="stat"><b>${esc(this.g(month.grams))}</b><small>${this.t("mGrams")}</small></div></div>
       ${month.failed ? `<p class="sub">${this.t("mFailed", { n: month.failed, cost: this.money(month.lost) })}</p>` : ""}
       <div class="acts">${add}${addSpool}</div>`;
@@ -437,14 +455,24 @@ class PrintMatePanel extends Base {
     const loaded = (id) => ((this.data.printers.find((x) => x.id === id) || {}).slots || []).find(Boolean) || "";
     const first = this.data.printers[0] ? this.data.printers[0].id : "";
     const use = p.use && p.use.length ? p.use : [{ spool: loaded(isNew ? first : p.printer), grams: "" }];
-    const local = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+    const local = (at) => new Date(at - new Date(at).getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
     this.open(`${this.head(this.t(isNew ? "addPrint" : "editPrint"))}<form>
       ${this.field("name", p.name, 'maxlength="200"')}
-      ${isNew ? `<label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], first)}</select></label><div class="two">${this.field("started", local, 'type="datetime-local" required')}${this.field("hours", "", 'inputmode="decimal"')}</div>` : ""}
+      ${isNew ? `<label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], first)}</select></label><div class="two">${this.field("started", local(Date.now()), 'type="datetime-local" required')}${this.field("hours", "", 'inputmode="decimal"')}</div>` : ""}
       <label>${this.t("outcome")}<select name="outcome">${this.options([["done", say(this.lang, "done")], ["failed", say(this.lang, "failed")]], p.outcome || "done")}</select></label>
       <h3>${this.t("usedFilament")}</h3><div class="lines">${use.map((u) => this.useLine(u.spool, u.grams)).join("")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div>
       ${isNew ? "" : `<div class="acts"><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}" data-back="1">${this.t("removeBack")}</button><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}">${this.t("removeKeep")}</button></div>`}</form>`);
+    if (isNew) {
+      // Printet er lige blevet færdigt, indtil man selv vælger en anden start
+      const { started, hours } = this.dialog.querySelector("form").elements;
+      let chosen = false;
+      started.addEventListener("input", () => (chosen = true));
+      hours.addEventListener("input", () => {
+        const n = toNumber(hours.value) || 0;
+        if (!chosen && n >= 0 && n <= 1440) started.value = local(Date.now() - n * 36e5);
+      });
+    }
     this.onSave = async (data) => {
       const row = { name: data.get("name"), outcome: data.get("outcome"), use: this.lines(data) };
       let ok;
@@ -468,8 +496,9 @@ class PrintMatePanel extends Base {
       <label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], printer ? printer.id : "")}</select></label>
       <div class="lines">${this.useLine(printer ? printer.slots.find(Boolean) || "" : "")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
       <div class="two">${this.field("hours", "", 'inputmode="decimal"')}${this.field("count", 1, 'type="number" min="1" max="10000"')}</div>
-      <details><summary>${this.t("business")}</summary><div class="two">${["labour", "minutes", "profit", "waste", "vat"].map((k) => this.field(k, this.num(s[k]), 'inputmode="decimal"')).join("")}</div>${this.admin ? `<button class="btn" type="button" data-act="remember" style="margin-top:10px">${this.t("remember")}</button>` : ""}</details>
+      <details><summary>${this.t("business")}</summary><div class="two">${["labour", "minutes", "profit", "waste", "vat"].map((k) => this.field(k, this.plain(s[k]), 'inputmode="decimal"')).join("")}</div>${this.admin ? `<button class="btn" type="button" data-act="remember" style="margin-top:10px">${this.t("remember")}</button>` : ""}</details>
       <div class="card" id="result" style="margin-top:14px"></div>
+      <div id="cheap"></div>
       <div id="keep" hidden><button class="btn go" type="button" data-act="save-job">${this.t("saveJob")}</button><br><small>${this.t("saveJobHint")}</small></div></form>
       ${this.data.jobs.length ? `<h2>${this.t("jobs")}</h2>${this.data.jobs.slice(0, 20).map((j) => `<div class="row" style="flex-wrap:nowrap"><button class="link t" data-act="use-job" data-id="${esc(j.id)}"><b>${esc(j.name)}</b><small>${esc(this.g(j.grams.reduce((a, b) => a + b, 0)))}${j.seconds ? ` · ${esc(this.hours(j.seconds / 3600))}` : ""}</small></button><button class="x" data-act="remove_job" data-id="${esc(j.id)}" aria-label="${this.t("remove")}">✕</button></div>`).join("")}` : ""}`;
   }
@@ -520,7 +549,7 @@ class PrintMatePanel extends Base {
     const slots = p ? p.slots : [];
     const only = used.length === 1 && slots.filter(Boolean).length === 1 ? slots.find(Boolean) : "";
     form.querySelector(".lines").innerHTML = used.map(([i, g]) => this.useLine(only || slots[(found.slots || [])[i] ?? i] || "", g)).join("");
-    form.elements.hours.value = found.seconds ? this.num(found.seconds / 3600, 2) : "";
+    form.elements.hours.value = found.seconds ? this.plain(found.seconds / 3600) : "";
     this.sliced = { name: found.name, seconds: found.seconds, grams: found.grams, slots: found.slots, order: used.map(([i]) => i) };
     form.querySelector("#calc-err").textContent = found.name;
     form.querySelector("#keep").hidden = false;
@@ -540,6 +569,38 @@ class PrintMatePanel extends Base {
     const c = price({ use, hours: get("hours"), watts, kwh: this.data.rate, wear: p ? p.wear : 0, count: get("count") }, { labour: get("labour"), minutes: get("minutes"), profit: get("profit"), waste: get("waste"), vat: get("vat") });
     const row = (k, n) => `<tr><td>${this.t(`c_${k}`)}</td><td>${esc(this.money(n))}</td></tr>`;
     form.querySelector("#result").innerHTML = `<table>${["filament", "power", "wear", "waste", "labour"].filter((k) => c[k] || k === "filament").map((k) => row(k, c[k])).join("")}<tr><th>${this.t("c_cost")}</th><th>${esc(this.money(c.cost))}</th></tr>${row("profit", c.profit)}${row("vat", c.vat)}<tr class="big"><th>${this.t("c_sale")}</th><th>${esc(this.money(c.sale))}</th></tr></table>${get("count") > 1 ? `<p style="margin:10px 0 0"><b>${this.t("each", { cost: this.money(c.each) })}</b></p>` : ""}`;
+    this.cheapest(get("hours"), (watts / 1000) * get("hours"));
+  }
+
+  /** Hvornår er strømmen billigst til printet? Kun når WattMate er her og kender priserne. */
+  cheapest(hours, kwh) {
+    const place = this.main.querySelector("#cheap");
+    clearTimeout(this.asking);
+    this.cheap = null;
+    place.innerHTML = "";
+    if (!this.data.mates.wattmate || hours < 0.5 || hours > 96) return;
+    this.asking = setTimeout(async () => {
+      let found = null;
+      try {
+        found = await this._hass.connection.sendMessagePromise({ type: "printmate/do", action: "best", data: { hours, kwh: kwh || hours * 0.1 } });
+      } catch {
+        // uden svar bliver der bare ikke vist noget
+      }
+      if (!found || !place.isConnected || this.main.querySelector("#calc").elements.hours.value === "") return;
+      const save = kwh && found.now !== null ? found.now - found.cost : 0;
+      if (new Date(found.start) - Date.now() < 9e5) place.innerHTML = `<div class="best">⚡ <b>${this.t("cheapNow")}</b></div>`;
+      else {
+        this.cheap = found.start;
+        place.innerHTML = `<div class="best">⚡ <b>${this.t("cheapAt", { time: this.time(found.start) })}</b>${save >= 0.01 ? `<br>${this.t("cheapSave", { cost: this.money(save) })}` : ""}<div class="acts"><button class="btn" type="button" data-act="wait">🔔 ${this.t("waitTell")}</button></div></div>`;
+      }
+    }, 500);
+  }
+
+  async wait() {
+    const name = (this.sliced && this.sliced.name) || "";
+    if (!this.cheap || !(await this.do("wait", { at: this.cheap, name }))) return;
+    this.main.querySelector("#cheap").innerHTML = "";
+    this.toast(say(this.lang, this.data.settings.phones.length ? "waitOk" : "waitNoPhone"));
   }
 
   async saveJob() {
@@ -594,6 +655,9 @@ class PrintMatePanel extends Base {
         this.calculate();
       }
     } else if (act === "save-job") this.saveJob();
+    else if (act === "wait") this.wait();
+    else if (act === "stop_wait") this.do("stop_wait", { id });
+    else if (act === "shop") this.do("shop", { id }).then((ok) => ok && this.toast(say(this.lang, "shopped")));
     else if (act === "remember") this.remember();
     else if (act === "use-job") {
       this.fill(this.data.jobs.find((j) => j.id === id));
@@ -753,9 +817,10 @@ class PrintMatePanel extends Base {
     for (const p of s.phones) if (!phones.includes(p)) phones.push(p);
     const prices = this.entities(s.price, (x) => x.entity_id.startsWith("sensor.") && /\/(k|M)Wh$/i.test(x.attributes.unit_of_measurement || ""));
     this.open(`${this.head(this.t("settings"))}<form>
-      <label>⚡ ${this.t("power")}<select name="price">${this.options([["", say(this.lang, "fixedRate")], ...prices], s.price)}</select></label><small>${this.t("powerHint")}</small>
-      ${this.field("kwh", this.num(s.kwh, 4), 'inputmode="decimal"')}
+      <label>⚡ ${this.t("power")}<select name="price">${this.options([["", say(this.lang, "fixedRate")], ...prices], s.price)}</select></label>${this.data.mates.wattmate ? `<small>${this.t("powerHint")}</small>` : ""}
+      ${this.field("kwh", this.plain(s.kwh, 4), 'inputmode="decimal"')}
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
+      ${this.data.can_shop ? `<input type="hidden" name="has_shop" value="1"><label class="check"><input type="checkbox" name="auto_shop" ${s.auto_shop ? "checked" : ""}>${this.t("autoShop")}</label>` : ""}
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>
       <h3>${this.t("backup")}</h3><button class="btn" data-act="backup">💾 ${this.t("backupOpen")}</button>`);
     this.onSave = async (data) => {
@@ -764,7 +829,7 @@ class PrintMatePanel extends Base {
   }
 
   saveSettings(data) {
-    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), phones: data.getAll("phone") } });
+    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), phones: data.getAll("phone"), ...(data.has("has_shop") && { auto_shop: data.has("auto_shop") }) } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */
@@ -811,9 +876,17 @@ class PrintMateCard extends Base {
   }
 }
 
-if (!customElements.get("printmate-panel")) {
+const register = () => {
+  if (customElements.get("printmate-panel")) return;
   customElements.define("printmate-panel", PrintMatePanel);
   customElements.define("printmate-card", PrintMateCard);
-  window.customCards = window.customCards || [];
-  window.customCards.push({ type: "printmate-card", name: "PrintMate", description: "Hvad dine 3D-printere laver nu / What your 3D printers are doing now", preview: true });
-}
+};
+// Home Assistant skifter sin liste over elementer ud, mens siden starter. Et kort, der melder sig
+// før det, er væk igen ("Konfigurationsfejl"), så vi venter, til siden er klar.
+const ready = (left) => {
+  if (!customElements.get("home-assistant") && left > 0) setTimeout(ready, 40, left - 1);
+  else register();
+};
+ready(250);
+window.customCards = window.customCards || [];
+window.customCards.push({ type: "printmate-card", name: "PrintMate", description: "Hvad dine 3D-printere laver nu / What your 3D printers are doing now", preview: true });
