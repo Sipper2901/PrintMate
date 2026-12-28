@@ -1,0 +1,62 @@
+# PrintMate
+
+🇩🇰 [Læs på dansk](README.md)
+
+[![Release](https://img.shields.io/github/v/release/Sipper2901/PrintMate)](https://github.com/Sipper2901/PrintMate/releases)
+
+**What does your 3D print cost, and is there enough filament?** PrintMate follows your printers, deducts the filament from the spool and works out the price of every print.
+
+<img src="docs/nu.png" width="260" alt="Printers and spools"> <img src="docs/prints.png" width="260" alt="Prints with cost"> <img src="docs/pris.png" width="260" alt="Cost and selling price">
+
+## Features
+
+- 🖨️ **Every 3D printer.** With an integration, with only a power meter, or not connected at all.
+- 🧵 **Filament under control.** See what is left on each spool and where it is loaded. You can also weigh it.
+- ⚠️ **A warning before it goes wrong.** Know when a spool is almost empty, or when the running print needs more filament than you have.
+- 💰 **The cost of every print:** filament, power and wear on the printer. Failed prints count as waste.
+- 🏷️ **Selling price.** Add labour, waste, profit and VAT, also per item.
+- 📄 **Read the file from the slicer.** Choose a gcode, bgcode or 3mf, and grams and time fill in by themselves. Remember the file, and the filament is deducted once it is printed.
+- 🎨 **Several colours.** Up to 32 slots, such as an AMS or a Prusa XL with five heads.
+- 🔔 **A message on your phone** when a print is done, with cost and time.
+- 💾 **Export and import** of everything as one file.
+
+## Which printers?
+
+| Your printer | How it works |
+|---|---|
+| Bambu Lab, PrusaLink, OctoPrint, Moonraker (Klipper), Elegoo, Creality and others with an integration in Home Assistant | PrintMate finds the printer and its sensors by itself. You can always change them |
+| A printer with a power meter, such as a smart plug | PrintMate sees from the power when it prints |
+| A printer with nothing | You enter prints yourself, or let an automation do it |
+
+The amount of filament used comes from the first of these that exists:
+
+1. A file you asked PrintMate to remember under **Price**.
+2. The printer's own sensor. Bambu Lab and Klipper have one. Many others don't.
+3. You. PrintMate shows the print under *Filament missing*, and you enter the grams.
+
+## Installation
+
+1. Open Marketplace (formerly HACS) in Home Assistant, tap the three dots and choose **Custom repositories**.
+2. Add `https://github.com/Sipper2901/PrintMate` as an **Integration**, download PrintMate and restart. Requires Home Assistant 2026.2 or later.
+3. Go to **Settings → Devices & services → Add integration** and choose **PrintMate**.
+4. Open **PrintMate** in the menu, and choose electricity price and phones under the cog. If you have [WattMate](https://github.com/Sipper2901/WattMate), choose its *Price now*.
+5. Add your spools and your printer, and tap the slots to choose which spool is loaded where.
+
+## Actions
+
+| Action | What it does |
+|---|---|
+| `printmate.add_print` | Records a print. `spool` is the spool's name and `grams` what was used. Optional `printer`, `name`, `hours` and `failed` |
+| `printmate.get_spools` | Answers with all spools and what is left. Optional `material` |
+
+The event `printmate_print_done` is sent when a print is done. There are also sensors for filament left, spools almost empty, and prints and cost this month.
+
+## Good to know
+
+- **An interrupted print** is worked out from how many percent it reached. That is an estimate, so correct it if it matters.
+- **Colours and heads:** The first colour in the slicer belongs to slot 1, the next to slot 2 and so on. If you choose another spool under **Price** before remembering the file, its slot is used.
+- **Without a power meter** the number of watts you enter is used.
+- **The selling price is a calculation**, not advice. If you aren't VAT registered, enter 0 for VAT.
+- Files from the slicer are read on your screen and not sent anywhere.
+- Only administrators can change printers and settings. Everyone can edit spools and prints.
+- Everything stays in your home. PrintMate uses no cloud and no account.

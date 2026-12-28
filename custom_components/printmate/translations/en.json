@@ -1,0 +1,104 @@
+{
+  "title": "PrintMate",
+  "config": {
+    "step": {
+      "user": {
+        "title": "PrintMate",
+        "description": "PrintMate opens in the menu on the left when you press Submit."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "filament": {
+        "name": "Filament left"
+      },
+      "low": {
+        "name": "Spools almost empty",
+        "unit_of_measurement": "spools",
+        "state_attributes": {
+          "spools": {
+            "name": "Spools"
+          }
+        }
+      },
+      "prints": {
+        "name": "Prints this month",
+        "unit_of_measurement": "prints",
+        "state_attributes": {
+          "failed": {
+            "name": "Failed"
+          },
+          "grams": {
+            "name": "Grams"
+          },
+          "hours": {
+            "name": "Hours"
+          }
+        }
+      },
+      "cost": {
+        "name": "Print cost this month"
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "PrintMate is not set up"
+    },
+    "gone": {
+      "message": "It doesn't exist"
+    },
+    "many": {
+      "message": "Several have that name. Use the id instead"
+    },
+    "number": {
+      "message": "The number doesn't fit"
+    },
+    "time": {
+      "message": "The time doesn't fit"
+    }
+  },
+  "services": {
+    "add_print": {
+      "name": "Add print",
+      "description": "Records a print and takes the filament from the spool.",
+      "fields": {
+        "spool": {
+          "name": "Spool",
+          "description": "The name in PrintMate."
+        },
+        "grams": {
+          "name": "Grams",
+          "description": "What was used."
+        },
+        "hours": {
+          "name": "Hours",
+          "description": "How long it took."
+        },
+        "printer": {
+          "name": "Printer",
+          "description": "The name in PrintMate."
+        },
+        "name": {
+          "name": "Name",
+          "description": "What was printed?"
+        },
+        "failed": {
+          "name": "Failed",
+          "description": "Counts as waste."
+        }
+      }
+    },
+    "get_spools": {
+      "name": "Get spools",
+      "description": "Answers with all spools and how much is left.",
+      "fields": {
+        "material": {
+          "name": "Material",
+          "description": "Empty is all."
+        }
+      }
+    }
+  }
+}

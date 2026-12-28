@@ -1,0 +1,26 @@
+{
+  "entity": {
+    "sensor": {
+      "filament": {
+        "default": "mdi:weight-gram"
+      },
+      "low": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "prints": {
+        "default": "mdi:printer-3d"
+      },
+      "cost": {
+        "default": "mdi:cash"
+      }
+    }
+  },
+  "services": {
+    "add_print": {
+      "service": "mdi:plus"
+    },
+    "get_spools": {
+      "service": "mdi:format-list-bulleted"
+    }
+  }
+}

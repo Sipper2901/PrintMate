@@ -1,0 +1,231 @@
+"""Filament og prints uden Home Assistant."""
+
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.printmate.book import Book, BookError, clean_name, grams, total
+
+DK = ZoneInfo("Europe/Copenhagen")
+NOW = datetime(2026, 12, 28, 12, tzinfo=UTC)
+MINUTE = timedelta(minutes=1)
+
+
+def setup(slots=1, **printer):
+    """En bog med to ruller, hvor den første sidder i printeren."""
+    book = Book()
+    a = book.save_spool({"name": "Rød", "material": "PLA", "price": "200", "net": 1000})
+    b = book.save_spool({"name": "Sort", "material": "PETG", "price": 100, "net": 500})
+    raw = {"name": "P1", "status": "sensor.s", "slots": [a] + [""] * (slots - 1), **printer}
+    return book, book.save_printer(raw), a, b
+
+
+def play(book, key, steps, start=NOW):
+    """Hvert skridt er et minut. Svarer med de prints, der blev færdige."""
+    out = []
+    for i, seen in enumerate(steps):
+        news = book.follow(key, seen, start + MINUTE * i)
+        if isinstance(news, dict):
+            out.append(news)
+    return out
+
+
+def usage(length=False, **rows):
+    return {"rows": rows, "length": length}
+
+
+def test_navne_og_laengde() -> None:
+    assert clean_name("/usb/Vase_0.2mm.BGCODE") == clean_name("vase_0.2mm.gcode")
+    assert clean_name("a.gcode.3mf") == "a" and clean_name("C:\\x\\b.gcode") == "b"
+    assert grams(1000, 1.24, 1.75) == pytest.approx(2.98, abs=0.01)
+
+
+def test_kendt_fil_bliver_trukket_fra_rullen() -> None:
+    book, key, a, _ = setup(wear=2)
+    book.save_job({"name": "vase.gcode", "grams": [50], "seconds": 3600})
+    steps = [{"state": "printing", "name": "VASE.gcode", "progress": i} for i in range(60)]
+    (row,) = play(book, key, [*steps, {"state": "done"}, {"state": "done"}, {"state": "idle"}])
+    assert row["outcome"] == "done" and row["use"][0]["grams"] == 50
+    assert book.spools[a]["left"] == 950 and row["use"][0]["cost"] == 10
+    assert row["wear"] == pytest.approx(2) and total(row) == pytest.approx(12)
+    assert not book.printers[key]["run"]
+
+
+def test_afbrudt_print_bruger_kun_noget() -> None:
+    book, key, a, _ = setup()
+    book.save_job({"name": "vase", "grams": [100]})
+    steps = [{"state": "printing", "name": "vase", "progress": 25}] * 5
+    (row,) = play(book, key, [*steps, {"state": "failed"}])
+    assert row["outcome"] == "failed" and book.spools[a]["left"] == 975
+    assert book.month(NOW, DK)["lost"] == 5
+
+
+def test_ledig_et_oejeblik_er_ikke_slut() -> None:
+    book, key, _, _ = setup()
+    on, idle = {"state": "printing", "progress": 50}, {"state": "idle"}
+    assert play(book, key, [on, idle, on, idle, on]) == []
+    (row,) = play(book, key, [on, idle, idle, idle], NOW + timedelta(hours=1))
+    assert row["outcome"] == "failed"
+    # Nåede den 100 %, er den færdig, også når den går direkte til ledig
+    full = {"state": "idle", "progress": 100}
+    (row,) = play(book, key, [on, full, full, full], NOW + timedelta(hours=2))
+    assert row["outcome"] == "done"
+
+
+def test_slukket_printer() -> None:
+    book, key, _, _ = setup()
+    assert play(book, key, [{"state": "paused"}]) == [] and not book.printers[key]["run"]
+    on = {"state": "printing", "progress": 99}
+    gone = [{"state": None}] * 31
+    assert play(book, key, [on, *gone[:20], on]) == []
+    (row,) = play(book, key, [on, *gone], NOW + timedelta(hours=1))
+    assert row["outcome"] == "done" and row["start"] == NOW.isoformat()
+
+
+def test_nyt_print_lige_efter() -> None:
+    book, key, _, _ = setup()
+    first = {"state": "printing", "progress": 98, "name": "a.gcode"}
+    second = {"state": "printing", "progress": 0, "name": "b.gcode"}
+    (row,) = play(book, key, [first, second, second])
+    assert row["name"] == "a.gcode" and book.printers[key]["run"]["name"] == "b.gcode"
+
+
+def test_kun_en_stroemmaaler() -> None:
+    book, key, _, _ = setup(status="", meter="sensor.w", watts=50, pause=10)
+    watts = [5] * 3 + [200] * 60 + [10] * 5 + [200] * 10 + [5] * 12
+    done = []
+    for i, w in enumerate(watts):
+        now = NOW + MINUTE * i
+        seen = {"watts": book.measure(key, w, False, now)}
+        if isinstance(news := book.follow(key, seen, now), dict):
+            done.append(news)
+    (row,) = done
+    hours = datetime.fromisoformat(row["end"]) - datetime.fromisoformat(row["start"])
+    assert hours == 74 * MINUTE and row["measured"] and row["use"] == []
+    assert row["kwh"] == pytest.approx(0.235, abs=0.01)
+    assert row["power"] == pytest.approx(row["kwh"] * 2.5, abs=0.001)
+    # Falder måleren ud, slutter printet ikke med det samme
+    play(book, key, [{"watts": 200}], NOW + timedelta(hours=5))
+    assert play(book, key, [{"watts": None}] * 20, NOW + timedelta(hours=5)) == []
+
+
+def test_taeller_i_kwh_og_elpris() -> None:
+    book, key, _, _ = setup(meter="sensor.e")
+    book.price_now = 1.0
+    book.follow(key, {"state": "printing"}, NOW)
+    for i, value in enumerate((10.0, 10.0, 10.1, None, 10.2, 0.05)):
+        book.measure(key, value, True, NOW + 10 * MINUTE * i)
+    run = book.printers[key]["run"]
+    assert run["kwh"] == pytest.approx(0.25) and run["power"] == pytest.approx(0.25)
+
+
+def test_uden_maaler_bruges_gennemsnittet() -> None:
+    book, key, _, _ = setup(average=100)
+    raw = {"printer": key, "start": NOW.isoformat(), "end": (NOW + 120 * MINUTE).isoformat()}
+    row = book.add_print(raw)
+    assert row["kwh"] == 0.2 and row["power"] == 0.5 and not row["measured"]
+
+
+def test_printerens_eget_forbrug() -> None:
+    # Bambu siger vægten for hele printet på forhånd, fordelt på AMS-pladser
+    book, key, a, b = setup(slots=4)
+    book.load(key, 2, b)
+    plan = usage(**{"0": 40, "2": 20})
+    on = {"state": "printing", "progress": 50, "usage": plan}
+    play(book, key, [on, on, {"state": "failed"}])
+    assert (book.spools[a]["left"], book.spools[b]["left"]) == (980, 490)
+    # Klipper tæller op i meter undervejs, så det er det brugte, også når det afbrydes
+    book, key, a, _ = setup()
+    steps = [
+        {"state": "printing", "progress": p, "usage": usage(True, all=p * 100)}
+        for p in range(1, 41)
+    ]
+    play(book, key, [*steps, {"state": "failed"}])
+    assert book.spools[a]["left"] == pytest.approx(1000 - grams(4000, 1.24, 1.75), abs=0.01)
+
+
+def test_flere_farver_og_for_lidt_filament() -> None:
+    book, key, a, b = setup(slots=5)
+    book.load(key, 1, b)
+    book.save_job({"name": "x", "grams": [30, 600, 0]})
+    book.follow(key, {"state": "printing", "name": "x.bgcode"}, NOW)
+    assert book.short(key) == [(b, 100)]
+    book.load(key, 3, a)  # den samme rulle kan kun sidde ét sted
+    assert book.printers[key]["slots"] == ["", b, "", a, ""]
+    row = play(book, key, [{"state": "done"}])[0]
+    assert [u["spool"] for u in row["use"]] == ["", b]
+    assert book.spools[b]["left"] == -100 and book.public(NOW, DK)["spools"][0]["left"] == 0
+
+
+def test_ret_og_slet_giver_filamentet_tilbage() -> None:
+    book, key, a, b = setup()
+    times = {"start": NOW.isoformat(), "end": NOW.isoformat()}
+    row = book.add_print({**times, "use": [{"spool": a, "grams": 950}]})
+    assert book.low() == [a] and book.low() == []
+    book.fix_print({"id": row["id"], "use": [{"spool": b, "grams": "50,5"}], "outcome": "failed"})
+    assert book.spools[a]["left"] == 1000 and book.spools[b]["left"] == 449.5
+    assert not book.low() and not book.spools[a]["told"]
+    with pytest.raises(BookError, match="gone"):
+        book.fix_print({"id": row["id"], "use": [{"spool": "nej", "grams": 1}]})
+    assert book.spools[b]["left"] == 449.5
+    book.remove_print(row["id"], True)
+    assert book.spools[b]["left"] == 500 and not book.prints
+
+
+def test_slettet_rulle_beholder_prisen() -> None:
+    book, key, a, _ = setup()
+    row = book.add_print(
+        {"start": NOW.isoformat(), "end": NOW.isoformat(), "use": [{"spool": a, "grams": 10}]}
+    )
+    book.remove_spool(a)
+    assert book.printers[key]["slots"] == [""] and total(row) == 2
+    book.remove_print(row["id"], True)
+
+
+@pytest.mark.parametrize(
+    ("call", "code"),
+    [
+        (lambda b, k: b.save_printer({"name": ""}), "name"),
+        (lambda b, k: b.save_printer({"name": "x", "slots": ["nej"]}), "gone"),
+        (lambda b, k: b.save_spool({"net": 0}), "number"),
+        (lambda b, k: b.save_spool({"price": "nan"}), "number"),
+        (lambda b, k: b.save_job({"name": "x", "grams": [0]}), "grams"),
+        (lambda b, k: b.save_job({"name": ".gcode", "grams": [1]}), "name"),
+        (lambda b, k: b.load(k, 9, ""), "invalid"),
+        (lambda b, k: b.add_print({"start": "x"}), "time"),
+        (lambda b, k: b.set_settings({"vat": 101}), "number"),
+    ],
+)
+def test_forkerte_tal(call, code) -> None:
+    book, key, _, _ = setup()
+    before = book.dump()
+    with pytest.raises(BookError, match=code):
+        call(book, key)
+    assert book.dump() == before
+
+
+def test_backup() -> None:
+    book, key, a, _ = setup(slots=2, wear=3)
+    book.save_job({"name": "x.gcode", "grams": [1, 2], "seconds": 60, "slots": [1, 0]})
+    book.follow(key, {"state": "printing", "name": "x"}, NOW)
+    play(book, key, [{"state": "done"}])
+    copy = Book.restore(book.dump())
+    assert copy.dump() == book.dump()
+    book.remove_spool(a)
+    book.add_missing(copy)
+    assert a in book.spools and len(book.prints) == 1
+    for change in (
+        lambda d: d.update(spools=3),
+        lambda d: d["spools"].update(x=d["spools"][a]),
+        lambda d: d["prints"][0].update(start="i går"),
+        lambda d: d["prints"][0]["use"][0].update(color="<b>"),
+        lambda d: d["printers"][key].update(slots=["nej"]),
+    ):
+        data = Book(copy.dump()).dump()
+        change(data)
+        if data["prints"][0]["use"][0]["color"] == "<b>":
+            assert Book.restore(data).prints[0]["use"][0]["color"] == "#808080"
+            continue
+        with pytest.raises(BookError, match="backup"):
+            Book.restore(data)

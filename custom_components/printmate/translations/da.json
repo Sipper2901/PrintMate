@@ -1,0 +1,104 @@
+{
+  "title": "PrintMate",
+  "config": {
+    "step": {
+      "user": {
+        "title": "PrintMate",
+        "description": "PrintMate åbner i menuen til venstre, når du trykker Send."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "filament": {
+        "name": "Filament tilbage"
+      },
+      "low": {
+        "name": "Ruller, der er næsten tomme",
+        "unit_of_measurement": "ruller",
+        "state_attributes": {
+          "spools": {
+            "name": "Ruller"
+          }
+        }
+      },
+      "prints": {
+        "name": "Prints denne måned",
+        "unit_of_measurement": "prints",
+        "state_attributes": {
+          "failed": {
+            "name": "Mislykkede"
+          },
+          "grams": {
+            "name": "Gram"
+          },
+          "hours": {
+            "name": "Timer"
+          }
+        }
+      },
+      "cost": {
+        "name": "Printet for denne måned"
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "PrintMate er ikke sat op"
+    },
+    "gone": {
+      "message": "Den findes ikke"
+    },
+    "many": {
+      "message": "Flere hedder det. Brug id'et i stedet"
+    },
+    "number": {
+      "message": "Tallet passer ikke"
+    },
+    "time": {
+      "message": "Tiden passer ikke"
+    }
+  },
+  "services": {
+    "add_print": {
+      "name": "Tilføj print",
+      "description": "Skriver et print ned og trækker filamentet fra rullen.",
+      "fields": {
+        "spool": {
+          "name": "Rulle",
+          "description": "Navnet i PrintMate."
+        },
+        "grams": {
+          "name": "Gram",
+          "description": "Det, der blev brugt."
+        },
+        "hours": {
+          "name": "Timer",
+          "description": "Så længe varede det."
+        },
+        "printer": {
+          "name": "Printer",
+          "description": "Navnet i PrintMate."
+        },
+        "name": {
+          "name": "Navn",
+          "description": "Hvad blev der printet?"
+        },
+        "failed": {
+          "name": "Mislykket",
+          "description": "Tæller som spild."
+        }
+      }
+    },
+    "get_spools": {
+      "name": "Hent ruller",
+      "description": "Svarer med alle ruller, og hvor meget der er tilbage.",
+      "fields": {
+        "material": {
+          "name": "Materiale",
+          "description": "Tomt er alle."
+        }
+      }
+    }
+  }
+}

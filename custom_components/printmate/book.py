@@ -1,0 +1,663 @@
+"""Filament, printere og prints: hvad der er brugt, og hvad det kostede. Kender ikke HA."""
+
+from __future__ import annotations
+
+import math
+import re
+import uuid
+from collections.abc import Mapping
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta, tzinfo
+from typing import Any
+
+MAX_SPOOLS, MAX_PRINTERS, MAX_PRINTS, MAX_FILES, MAX_SLOTS = 1000, 50, 2000, 300, 32
+ROW_ID = re.compile(r"^[0-9a-f]{12}$")
+COLOR = re.compile(r"^#[0-9a-f]{6}$")
+# g pr. cm³. De samme tal står i text.js
+DENSITY = {
+    "PLA": 1.24, "PETG": 1.27, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21, "PC": 1.2, "PA": 1.14,
+    "PVA": 1.23, "HIPS": 1.03, "PP": 0.9, "Resin": 1.1, "Other": 1.24,
+}  # fmt: skip
+ENTITIES = ("status", "progress", "file", "usage")
+SETTINGS: dict[str, Any] = {
+    "price": "", "kwh": 2.5, "phones": [], "labour": 0.0, "minutes": 0.0, "profit": 50.0,
+    "waste": 5.0, "vat": 25.0,
+}  # fmt: skip
+GONE = timedelta(minutes=30)  # så længe må en printer være væk, før printet regnes for slut
+CALM = timedelta(minutes=2)  # nogle printere siger kort "ledig" midt i et print
+GAP = timedelta(minutes=5)
+TOP = 20_000  # watt. Et større tal er en fejl i måleren
+
+
+class BookError(ValueError):
+    """Noget er ikke skrevet rigtigt. Teksten er en nøgle, skærmen oversætter."""
+
+
+def _text(value: Any, size: int = 80) -> str:
+    return " ".join(str(value or "").split())[:size]
+
+
+def _number(value: Any, low: float, top: float) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        number = float(str(value).replace(",", "."))
+    except ValueError as err:
+        raise BookError("number") from err
+    if not math.isfinite(number) or not low <= number <= top:
+        raise BookError("number")
+    return round(number, 4)
+
+
+def _iso(when: datetime) -> str:
+    return when.astimezone(UTC).isoformat()
+
+
+def _time(value: Any) -> datetime:
+    when = datetime.fromisoformat(str(value))
+    if when.tzinfo is None:
+        raise ValueError("naive")
+    return when
+
+
+def clean_name(name: Any) -> str:
+    """Filens navn uden mappe og endelse, så printerens navn passer til slicerens."""
+    text = str(name or "").replace("\\", "/").rsplit("/", 1)[-1].casefold().strip()
+    return re.sub(r"(\.(gcode|bgcode|gco|g|3mf|ufp))+$", "", text)[:200]
+
+
+def grams(mm: float, density: float, diameter: float) -> float:
+    return math.pi * (diameter / 2) ** 2 * mm / 1000 * density
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+class Book:
+    """Al data som almindelige ordbøger, så den kan gemmes direkte."""
+
+    def __init__(self, data: Mapping[str, Any] | None = None) -> None:
+        data = deepcopy(dict(data or {}))
+        self.spools: dict[str, dict[str, Any]] = data.get("spools") or {}
+        self.printers: dict[str, dict[str, Any]] = data.get("printers") or {}
+        self.prints: list[dict[str, Any]] = data.get("prints") or []
+        self.jobs: dict[str, dict[str, Any]] = data.get("jobs") or {}  # filer fra sliceren
+        self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
+        self.price_now: float | None = None  # elprisen, når den kommer fra en sensor
+
+    @property
+    def rate_now(self) -> float:
+        return self.settings["kwh"] if self.price_now is None else self.price_now
+
+    def dump(self) -> dict[str, Any]:
+        return {
+            "spools": self.spools,
+            "printers": self.printers,
+            "prints": self.prints,
+            "jobs": self.jobs,
+            "settings": self.settings,
+        }
+
+    # --- filament --------------------------------------------------------------------------
+
+    def spool(self, key: str) -> dict[str, Any]:
+        if key not in self.spools:
+            raise BookError("gone")
+        return self.spools[key]
+
+    def save_spool(self, raw: Mapping[str, Any]) -> str:
+        key = str(raw.get("id") or "")
+        old = self.spool(key) if key else {}
+        if not key and len(self.spools) >= MAX_SPOOLS:
+            raise BookError("full")
+        material = raw.get("material") if raw.get("material") in DENSITY else "Other"
+        color = str(raw.get("color") or "").casefold()
+        net = _number(raw.get("net"), 1, 100_000) or 1000
+        left = _number(raw.get("left"), 0, 100_000)
+        row = {
+            "name": _text(raw.get("name")) or material,
+            "brand": _text(raw.get("brand")),
+            "material": material,
+            "color": color if COLOR.match(color) else "#808080",
+            "net": net,
+            "left": net if left is None else left,
+            "price": _number(raw.get("price"), 0, 1_000_000) or 0.0,
+            "density": _number(raw.get("density"), 0.1, 20) or DENSITY[material],
+            "diameter": _number(raw.get("diameter"), 0.5, 10) or 1.75,
+            "low": _number(raw.get("low"), 0, 100_000),
+            "note": str(raw.get("note") or "").strip()[:500],
+            "told": bool(old.get("told")),
+        }
+        if row["low"] is None:
+            row["low"] = 100.0
+        if row["left"] > row["low"]:
+            row["told"] = False
+        key = key or new_id()
+        self.spools[key] = row
+        return key
+
+    def remove_spool(self, key: str) -> None:
+        """Prints beholder deres pris og navnet på filamentet."""
+        self.spool(key)
+        del self.spools[key]
+        for printer in self.printers.values():
+            printer["slots"] = ["" if s == key else s for s in printer["slots"]]
+
+    def rate(self, key: str) -> float:
+        """Pris pr. gram."""
+        spool = self.spools.get(key)
+        return spool["price"] / spool["net"] if spool else 0.0
+
+    # --- printere --------------------------------------------------------------------------
+
+    def printer(self, key: str) -> dict[str, Any]:
+        if key not in self.printers:
+            raise BookError("gone")
+        return self.printers[key]
+
+    def save_printer(self, raw: Mapping[str, Any]) -> str:
+        key = str(raw.get("id") or "")
+        old = self.printer(key) if key else {}
+        if not key and len(self.printers) >= MAX_PRINTERS:
+            raise BookError("full")
+        name = _text(raw.get("name"))
+        if not name:
+            raise BookError("name")
+        slots = [str(s or "") for s in raw.get("slots") or [""]][:MAX_SLOTS]
+        if any(s and s not in self.spools for s in slots):
+            raise BookError("gone")
+        meter = _text(raw.get("meter"), 255)
+        row = {
+            "name": name,
+            "device": _text(raw.get("device"), 100),
+            **{k: _text(raw.get(k), 255) for k in ENTITIES},
+            "meter": meter,
+            "watts": _number(raw.get("watts"), 1, 5000) or 40.0,
+            "pause": int(_number(raw.get("pause"), 1, 180) or 10),
+            "average": _number(raw.get("average"), 0, 5000) or 0.0,  # watt, når intet måler det
+            "wear": _number(raw.get("wear"), 0, 10_000) or 0.0,  # slid pr. time
+            "slots": slots or [""],
+            "tell": bool(raw.get("tell")),
+            "run": old.get("run"),
+            "last": old.get("last") if meter == old.get("meter") else None,
+        }
+        key = key or new_id()
+        self.printers[key] = row
+        return key
+
+    def remove_printer(self, key: str) -> None:
+        self.printer(key)
+        del self.printers[key]
+
+    def load(self, key: str, slot: int, spool: str) -> None:
+        """Sæt en rulle i printeren. Den samme rulle kan kun sidde ét sted."""
+        printer = self.printer(key)
+        if spool:
+            self.spool(spool)
+        if not 0 <= slot < len(printer["slots"]):
+            raise BookError("invalid")
+        for other in self.printers.values():
+            if spool:
+                other["slots"] = ["" if s == spool else s for s in other["slots"]]
+        printer["slots"][slot] = spool
+
+    # --- filer fra sliceren ----------------------------------------------------------------
+
+    def save_job(self, raw: Mapping[str, Any]) -> str:
+        """Husk, hvad en fil bruger. Når en printer starter den, er tallene klar."""
+        name = _text(raw.get("name"), 200)
+        key = clean_name(name)
+        if not key:
+            raise BookError("name")
+        amounts = raw.get("grams")
+        if not isinstance(amounts, list) or len(amounts) > MAX_SLOTS:
+            raise BookError("invalid")
+        rows = [_number(g, 0, 100_000) or 0.0 for g in amounts]
+        if not sum(rows):
+            raise BookError("grams")
+        self.jobs.pop(key, None)  # den nyeste ligger sidst
+        self.jobs[key] = {
+            "name": name,
+            "grams": rows,
+            "seconds": int(_number(raw.get("seconds"), 0, 10_000_000) or 0),
+            "slots": [int(_number(s, 0, MAX_SLOTS - 1) or 0) for s in raw.get("slots") or []][
+                : len(rows)
+            ],
+        }
+        while len(self.jobs) > MAX_FILES:
+            del self.jobs[next(iter(self.jobs))]
+        return key
+
+    def remove_job(self, key: str) -> None:
+        if self.jobs.pop(key, None) is None:
+            raise BookError("gone")
+
+    def job_use(self, printer: Mapping[str, Any], name: str) -> list[tuple[str, float]]:
+        """[(rulle, gram)] for en kendt fil på den printer."""
+        job = self.jobs.get(clean_name(name))
+        if job is None:
+            return []
+        used = [(i, g) for i, g in enumerate(job["grams"]) if g > 0]
+        slots = printer["slots"]
+        only = len(used) == 1 and sum(1 for s in slots if s) == 1
+        out = []
+        for i, amount in used:
+            slot = job["slots"][i] if i < len(job["slots"]) else i
+            spool = next(s for s in slots if s) if only else ""
+            if not only and slot < len(slots):
+                spool = slots[slot]
+            out.append((spool, amount))
+        return out
+
+    def short(self, key: str) -> list[tuple[str, float]]:
+        """Ruller, der ikke har nok til det, der printes nu: [(rulle, gram, der mangler)]"""
+        printer = self.printer(key)
+        need: dict[str, float] = {}
+        for spool, amount in self.job_use(printer, (printer["run"] or {}).get("name", "")):
+            need[spool] = need.get(spool, 0) + amount
+        return [
+            (s, g - self.spools[s]["left"])
+            for s, g in need.items()
+            if s in self.spools and g > self.spools[s]["left"]
+        ]
+
+    # --- følg printeren --------------------------------------------------------------------
+
+    def measure(self, key: str, value: float | None, total: bool, now: datetime) -> float | None:
+        """Læg strøm til det print, der kører. Svarer med watt lige nu, når det vides.
+
+        value er watt, eller en tællers samlede kWh. Kaldes ved ændringer og hvert minut."""
+        printer = self.printer(key)
+        last, used, watts = printer["last"], 0.0, None if total else value
+        printer["last"] = {"at": _iso(now), "value": value}
+        if value is None:
+            if total and last:  # en tæller husker selv
+                printer["last"] = last
+            return None
+        if last and last["value"] is not None:
+            time = (now - _time(last["at"])) / timedelta(hours=1)
+            if total:
+                used = value - last["value"] if value >= last["value"] else value
+                if used == 0:
+                    printer["last"] = last
+                    return None
+                watts = used / max(time, 1 / 3600) * 1000
+                if watts > TOP:
+                    return None
+            elif time <= GAP / timedelta(hours=1) and 0 <= last["value"] <= TOP:
+                used = last["value"] / 1000 * time
+        if used and (run := printer["run"]):
+            run["kwh"] += used
+            run["power"] += used * self.rate_now
+            run["metered"] = True
+        return watts if watts is None or 0 <= watts <= TOP else None
+
+    def follow(self, key: str, seen: Mapping[str, Any], now: datetime) -> Any:
+        """Ny viden om printeren: {state, progress, name, usage, watts}.
+
+        Svarer "start", printet, når det er slut, eller None. Går den lige i gang med et nyt,
+        svarer den med det gamle, og det nye kører allerede."""
+        printer = self.printer(key)
+        run, state = printer["run"], seen.get("state")
+        progress = seen.get("progress")
+        if not printer["status"]:
+            state = self._guess(printer, seen, now)
+        busy = state in ("printing", "paused")
+        if run is None:
+            if state != "printing":  # "se efter printeren" er ikke et nyt print
+                return None
+            printer["run"] = {
+                "start": _iso(now), "seen": _iso(now), "calm": None, "name": "", "progress": None,
+                "first": None, "usage": None, "state": state, "kwh": 0.0, "power": 0.0,
+                "metered": False,
+            }  # fmt: skip
+            self._note(printer["run"], seen)
+            return "start"
+        if busy:
+            name = seen.get("name")
+            new = name and run["name"] and clean_name(name) != clean_name(run["name"])
+            if new and (progress or 0) < (run["progress"] or 0):
+                done = self._finish(key, None, now)
+                self.follow(key, seen, now)
+                return done
+            run.update(seen=_iso(now), calm=None, state=state)
+            self._note(run, seen)
+            return None
+        if state in ("done", "failed"):
+            run["seen"] = _iso(now)
+            self._note(run, {**seen, "progress": None})
+            return self._finish(key, state, now)
+        if state == "idle":
+            run["calm"] = run["calm"] or _iso(now)
+            if (progress or 0) >= 99.5:
+                run["progress"] = 100
+            if now - _time(run["calm"]) >= CALM:
+                return self._finish(key, None, _time(run["calm"]))
+            return None
+        if state == "quiet":
+            return self._finish(key, "done", now)
+        # Printeren svarer ikke. Den kan være slukket, eller nettet kan være væk
+        return self._finish(key, None, _time(run["seen"])) if self._lost(printer, now) else None
+
+    @staticmethod
+    def _lost(printer: Mapping[str, Any], now: datetime) -> bool:
+        return now - _time(printer["run"]["seen"]) >= GONE
+
+    @staticmethod
+    def _guess(printer: Mapping[str, Any], seen: Mapping[str, Any], now: datetime) -> str | None:
+        """Uden en sensor til tilstanden: brug fremgangen eller strømmen."""
+        run, progress = printer["run"], seen.get("progress")
+        if printer["progress"]:
+            if progress is None:
+                return None
+            if 0 < progress < 100:
+                return "printing"
+            return "done" if progress >= 100 else "idle"
+        if not printer["meter"]:
+            return None
+        watts = seen.get("watts")
+        if watts is None and not seen.get("counter"):
+            return None  # måleren svarer ikke
+        if (watts or 0) >= printer["watts"]:
+            return "printing"
+        if run and now - _time(run["seen"]) < timedelta(minutes=printer["pause"]):
+            return None
+        return "quiet"
+
+    @staticmethod
+    def _note(run: dict[str, Any], seen: Mapping[str, Any]) -> None:
+        if seen.get("name"):
+            run["name"] = _text(seen["name"], 200)
+        if seen.get("progress") is not None:
+            run["progress"] = seen["progress"]
+        if (usage := seen.get("usage")) and sum(usage["rows"].values()) > 0:
+            total = sum(usage["rows"].values())
+            run["first"] = total if run["first"] is None else run["first"]
+            run["usage"] = usage
+
+    def _finish(self, key: str, outcome: str | None, end: datetime) -> dict[str, Any]:
+        printer = self.printers[key]
+        run, printer["run"] = printer["run"], None
+        progress = run["progress"]
+        by_power = not printer["status"] and not printer["progress"]
+        if by_power:
+            end = _time(run["seen"])
+        if outcome is None:
+            outcome = "done" if progress is None or progress >= 95 else "failed"
+        part = 1.0 if outcome == "done" or progress is None else max(0.0, min(1, progress / 100))
+        use = [(s, g * part) for s, g in self.job_use(printer, run["name"])]
+        if not use:
+            use = self._read_usage(printer, run, part)
+        return self.add_print(
+            {
+                "printer": key, "name": run["name"], "start": run["start"],
+                "end": _iso(max(end, _time(run["start"]))),
+                "use": [{"spool": s, "grams": g} for s, g in use],
+                "kwh": run["kwh"] if run["metered"] else None,
+                "power": run["power"] if run["metered"] else None,
+                "outcome": outcome,
+            }
+        )  # fmt: skip
+
+    def _read_usage(
+        self, printer: Mapping[str, Any], run: Mapping[str, Any], part: float
+    ) -> list[tuple[str, float]]:
+        """Forbruget fra printerens egen sensor."""
+        usage = run["usage"]
+        if not usage:
+            return []
+        loaded = [s for s in printer["slots"] if s]
+        total = sum(usage["rows"].values())
+        # Tæller den op undervejs, er det brugt. Ellers er det planen for hele printet
+        if total > (run["first"] or total) * 1.02:
+            part = 1.0
+        out = []
+        for slot, amount in usage["rows"].items():
+            spool = ""
+            if slot.isdigit() and int(slot) < len(printer["slots"]):
+                spool = printer["slots"][int(slot)]
+            elif not slot.isdigit() and len(loaded) == 1:
+                spool = loaded[0]
+            row = self.spools.get(spool, {"density": 1.24, "diameter": 1.75})
+            if usage["length"]:
+                amount = grams(amount, row["density"], row["diameter"])
+            out.append((spool, amount * part))
+        return out
+
+    # --- prints ----------------------------------------------------------------------------
+
+    def add_print(self, raw: Mapping[str, Any]) -> dict[str, Any]:
+        """Skriv et print ned, og tag filamentet fra rullerne."""
+        key = str(raw.get("printer") or "")
+        printer = self.printers.get(key)
+        try:
+            start, end = _time(raw["start"]), _time(raw["end"])
+        except (KeyError, ValueError) as err:
+            raise BookError("time") from err
+        if not timedelta(0) <= end - start <= timedelta(days=60):
+            raise BookError("time")
+        hours = (end - start) / timedelta(hours=1)
+        kwh, power = raw.get("kwh"), raw.get("power")
+        measured = kwh is not None
+        if kwh is None and printer and printer["average"]:
+            kwh = printer["average"] / 1000 * hours
+            power = kwh * self.rate_now
+        row = {
+            "id": new_id(),
+            "printer": key if printer else "",
+            "printer_name": printer["name"] if printer else "",
+            "name": _text(raw.get("name"), 200),
+            "start": _iso(start),
+            "end": _iso(end),
+            "use": [],
+            "kwh": round(kwh or 0, 4),
+            "power": round(power or 0, 4),
+            "measured": measured,
+            "wear": round((printer["wear"] if printer else 0) * hours, 4),
+            "outcome": "failed" if raw.get("outcome") == "failed" else "done",
+        }
+        use = self._uses(raw.get("use") or [])
+        self._take(use, 1)
+        row["use"] = use
+        self.prints = [*self.prints, row][-MAX_PRINTS:]
+        return row
+
+    def _uses(self, raw: Any) -> list[dict[str, Any]]:
+        if not isinstance(raw, list) or len(raw) > MAX_SLOTS:
+            raise BookError("invalid")
+        out = []
+        for line in raw:
+            key, amount = str(line.get("spool") or ""), _number(line.get("grams"), 0, 100_000)
+            if key and key not in self.spools:
+                raise BookError("gone")
+            if not amount:
+                continue
+            spool = self.spools.get(key)
+            out.append(
+                {
+                    "spool": key,
+                    "name": spool["name"] if spool else "",
+                    "color": spool["color"] if spool else "#808080",
+                    "grams": round(amount, 2),
+                    "cost": round(amount * self.rate(key), 4),
+                }
+            )
+        return out
+
+    def _take(self, use: list[dict[str, Any]], sign: int) -> None:
+        for line in use:
+            if spool := self.spools.get(line["spool"]):
+                # Må gerne gå under nul, så en rettelse bagefter giver det rigtige tal
+                spool["left"] = round(spool["left"] - sign * line["grams"], 2)
+
+    def find_print(self, key: str) -> dict[str, Any]:
+        found = next((p for p in self.prints if p["id"] == key), None)
+        if found is None:
+            raise BookError("gone")
+        return found
+
+    def fix_print(self, raw: Mapping[str, Any]) -> None:
+        """Ret et print. Rullerne får det gamle tilbage og bliver trukket det nye."""
+        row = self.find_print(str(raw.get("id")))
+        use = self._uses(raw.get("use") or [])
+        name = _text(raw.get("name"), 200)
+        self._take(row["use"], -1)
+        self._take(use, 1)
+        row.update(use=use, name=name or row["name"])
+        row["outcome"] = "failed" if raw.get("outcome") == "failed" else "done"
+
+    def remove_print(self, key: str, back: bool) -> None:
+        """back = printet er en fejl, så rullerne får filamentet tilbage."""
+        row = self.find_print(key)
+        if back:
+            self._take(row["use"], -1)
+        self.prints = [p for p in self.prints if p["id"] != key]
+
+    def low(self) -> list[str]:
+        """Ruller, der lige er blevet næsten tomme. De huskes som sagt."""
+        found = [k for k, s in self.spools.items() if not s["told"] and s["left"] <= s["low"]]
+        for key in found:
+            self.spools[key]["told"] = True
+        for spool in self.spools.values():
+            if spool["left"] > spool["low"]:
+                spool["told"] = False
+        return found
+
+    # --- indstillinger, backup og tal ------------------------------------------------------
+
+    def set_settings(self, raw: Mapping[str, Any]) -> None:
+        new = dict(self.settings)
+        if "phones" in raw:
+            if not isinstance(raw["phones"], list):
+                raise BookError("invalid")
+            new["phones"] = [str(p)[:100] for p in raw["phones"]][:20]
+        if "price" in raw:
+            new["price"] = _text(raw["price"], 255)
+        tops = {"kwh": 100, "labour": 100_000, "minutes": 10_000, "profit": 10_000, "waste": 1000}
+        for name, top in {**tops, "vat": 100}.items():
+            if name in raw:
+                new[name] = _number(raw[name], 0, top) or 0.0
+        self.settings = new
+
+    @classmethod
+    def restore(cls, data: Any) -> Book:
+        """En bog fra en fil, man selv har valgt. Alt bliver tjekket, som var det skrevet ind."""
+        try:
+            raw, book = cls(data), cls()
+            for key, spool in raw.spools.items():
+                left = float(spool["left"])
+                if not ROW_ID.match(key) or not math.isfinite(left):
+                    raise BookError("backup")
+                new = book.save_spool({**spool, "id": "", "left": max(left, 0)})
+                book.spools[key] = {**book.spools.pop(new), "told": bool(spool["told"])}
+            for key, printer in raw.printers.items():
+                if not ROW_ID.match(key):
+                    raise BookError("backup")
+                book.printers[key] = book.printers.pop(book.save_printer({**printer, "id": ""}))
+            for job in raw.jobs.values():
+                book.save_job(job)
+            book.prints = [_print(p) for p in raw.prints[-MAX_PRINTS:]]
+            book.set_settings(raw.settings)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as err:
+            raise BookError("backup") from err
+        return book
+
+    def add_missing(self, other: Book) -> None:
+        """Tag det med fra en backup, som ikke er her i forvejen. Intet bliver ændret."""
+        spools = {k: s for k, s in other.spools.items() if k not in self.spools}
+        printers = {k: p for k, p in other.printers.items() if k not in self.printers}
+        if len(self.spools) + len(spools) > MAX_SPOOLS:
+            raise BookError("full")
+        if len(self.printers) + len(printers) > MAX_PRINTERS:
+            raise BookError("full")
+        self.spools = {**self.spools, **spools}
+        # En rulle, der allerede sidder et sted, bliver der
+        taken = {s for p in self.printers.values() for s in p["slots"] if s}
+        for printer in printers.values():
+            printer["slots"] = ["" if s in taken else s for s in printer["slots"]]
+        self.printers = {**self.printers, **printers}
+        self.jobs = {**other.jobs, **self.jobs}
+        known = {p["id"] for p in self.prints}
+        rows = [*self.prints, *(p for p in other.prints if p["id"] not in known)]
+        self.prints = sorted(rows, key=lambda p: p["start"])[-MAX_PRINTS:]
+
+    def month(self, now: datetime, zone: tzinfo) -> dict[str, Any]:
+        local = now.astimezone(zone)
+        out = {"prints": 0, "failed": 0, "grams": 0.0, "cost": 0.0, "hours": 0.0, "lost": 0.0}
+        for row in self.prints:
+            start = _time(row["start"]).astimezone(zone)
+            if (start.year, start.month) != (local.year, local.month):
+                continue
+            cost = total(row)
+            out["prints"] += 1
+            out["grams"] += sum(u["grams"] for u in row["use"])
+            out["cost"] += cost
+            out["hours"] += (_time(row["end"]) - _time(row["start"])) / timedelta(hours=1)
+            if row["outcome"] == "failed":
+                out["failed"] += 1
+                out["lost"] += cost
+        return {k: round(v, 2) for k, v in out.items()}
+
+    def public(self, now: datetime, zone: tzinfo) -> dict[str, Any]:
+        """Til skærmen."""
+        printers = []
+        for key, printer in self.printers.items():
+            run = printer["run"]
+            printers.append(
+                {
+                    **{k: v for k, v in printer.items() if k not in ("last", "run")},
+                    "id": key,
+                    "run": run
+                    and {k: run[k] for k in ("start", "name", "progress", "state", "kwh")},
+                    "short": [{"spool": s, "grams": round(g, 1)} for s, g in self.short(key)],
+                }
+            )
+        spools = [
+            {**{k: v for k, v in s.items() if k != "told"}, "id": k, "left": max(s["left"], 0)}
+            for k, s in self.spools.items()
+        ]
+        return {
+            "printers": sorted(printers, key=lambda p: p["name"].casefold()),
+            "spools": sorted(spools, key=lambda s: (s["material"], s["name"].casefold())),
+            "prints": [{**p, "cost": total(p)} for p in reversed(self.prints[-100:])],
+            "jobs": [{**j, "id": k} for k, j in reversed(self.jobs.items())],
+            "settings": self.settings,
+            "month": self.month(now, zone),
+            "rate": round(self.rate_now, 4),
+            "now": _iso(now),
+        }
+
+
+def total(row: Mapping[str, Any]) -> float:
+    return round(sum(u["cost"] for u in row["use"]) + row["power"] + row["wear"], 4)
+
+
+def _print(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Et print fra en backup."""
+    start, end = _time(raw["start"]), _time(raw["end"])
+    if not ROW_ID.match(raw["id"]) or end < start or raw["outcome"] not in ("done", "failed"):
+        raise BookError("backup")
+    return {
+        "id": raw["id"],
+        "printer": _text(raw["printer"]),
+        "printer_name": _text(raw["printer_name"]),
+        "name": _text(raw["name"], 200),
+        "start": _iso(start),
+        "end": _iso(end),
+        "use": [
+            {
+                "spool": _text(u["spool"]),
+                "name": _text(u["name"]),
+                "color": u["color"] if COLOR.match(u["color"]) else "#808080",
+                "grams": _number(u["grams"], 0, 100_000) or 0.0,
+                "cost": _number(u["cost"], 0, 1e7) or 0.0,
+            }
+            for u in raw["use"][:MAX_SLOTS]
+        ],
+        "kwh": _number(raw["kwh"], 0, 1e5) or 0.0,
+        "power": _number(raw["power"], -1e6, 1e6) or 0.0,
+        "measured": bool(raw["measured"]),
+        "wear": _number(raw["wear"], 0, 1e6) or 0.0,
+        "outcome": raw["outcome"],
+    }
