@@ -19,6 +19,7 @@
 - 🎨 **Flere farver.** Op til 32 pladser, fx en AMS eller en Prusa XL med fem hoveder.
 - 🔔 **Besked på telefonen**, når et print er færdigt, med pris og tid.
 - 💾 **Eksport og import** af det hele som én fil.
+- 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
 
 ## Hvilke printere?
 

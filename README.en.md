@@ -19,6 +19,7 @@
 - 🎨 **Several colours.** Up to 32 slots, such as an AMS or a Prusa XL with five heads.
 - 🔔 **A message on your phone** when a print is done, with cost and time.
 - 💾 **Export and import** of everything as one file.
+- 🎨 **Your own look.** Tap the palette at the top and choose colour, style and light or dark. It follows you on every screen.
 
 ## Which printers?
 
