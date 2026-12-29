@@ -228,7 +228,6 @@ def test_backup() -> None:
         lambda d: d["spools"].update(x=d["spools"][a]),
         lambda d: d["prints"][0].update(start="i går"),
         lambda d: d["prints"][0]["use"][0].update(color="<b>"),
-        lambda d: d["printers"][key].update(slots=["nej"]),
     ):
         data = Book(copy.dump()).dump()
         change(data)
@@ -283,3 +282,36 @@ def test_printkoeen_kommer_med_i_en_backup() -> None:
         data = book.dump() | {"queue": [book.queue[0] | bad]}
         with pytest.raises(BookError):
             Book.restore(data)
+
+
+def test_backup_husker_det_der_venter_og_det_der_er_i_gang() -> None:
+    book = Book()
+    key = book.save_printer({"name": "P1S", "meter": "sensor.watt"})
+    wait = book.wait("Vase", NOW + timedelta(hours=5), NOW)
+    new = Book.restore(json.loads(json.dumps(book.dump())))
+    assert new.waiting == book.waiting
+    new.stop_waiting(wait)
+    new.add_missing(book)
+    new.add_missing(book)
+    assert [r["id"] for r in new.waiting] == [wait]
+    for bad in ({"id": "../x"}, {"at": "x"}, {"at": None}):
+        with pytest.raises(BookError):
+            Book.restore(book.dump() | {"waiting": [book.waiting[0] | bad]})
+    # Printeren er i gang nu, også selv om backuppen er gammel
+    run = {"start": NOW.isoformat(), "kwh": 0.2}
+    book.printers[key]["run"], other = run, Book.restore(book.dump())
+    assert other.printers[key]["run"] is None
+    other.go_on(book)
+    assert other.printers[key]["run"] == run
+    other = Book.restore(book.dump())
+    other.printers[key]["meter"] = "sensor.en_anden"
+    other.go_on(book)
+    assert other.printers[key]["run"] is None
+
+
+def test_en_kaempe_fil_i_koeen_kan_hentes_fra_en_backup():
+    book = Book()
+    book.save_job({"name": "hus.gcode", "grams": [60_000, 60_000], "seconds": 9_000_000})
+    book.enqueue({"name": "hus.gcode"})
+    row = Book.restore(book.dump()).queue[0]
+    assert (row["grams"], row["hours"]) == (100_000, 1000)

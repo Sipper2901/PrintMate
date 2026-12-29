@@ -1,0 +1,36 @@
+{
+  "states": {
+    "button.pause": {"state": "unknown"},
+    "button.go": {"state": "unknown"},
+    "sensor.watt": {"state": "90", "attributes": {"unit_of_measurement": "W"}},
+    "sensor.pris": {"state": "2.5", "attributes": {"unit_of_measurement": "DKK/kWh", "raw_today": "$hours"}}
+  },
+  "first": [
+    {"action": "settings", "data": {"settings": {"price": "sensor.pris", "dry": true, "labour": 100}}}
+  ],
+  "calls": [
+    {"action": "spool", "data": {"spool": {"name": "$[Sort|Rød|Blå]", "material": "$[PLA|PETG|PA]", "net": 1000, "left": "$[1000|300|40]", "color": "#ff0000", "price": "150", "low": 100}, "more": "$[0|1|2]"}},
+    {"action": "spool", "data": {"spool": {"id": "$spools", "name": "Rettet", "material": "PETG", "left": 500, "opened": "2026-01-01"}}},
+    {"action": "remove_spool", "data": {"id": "$spools"}},
+    {"action": "dried", "data": {"id": "$spools"}},
+    {"action": "printer", "data": {"printer": {"name": "X1", "slots": ["$spools", ""], "meter": "sensor.watt", "hold": "button.pause", "resume": "button.go"}}},
+    {"action": "printer", "data": {"printer": {"id": "$printers", "name": "Rettet", "slots": ["$spools", "", ""], "meter": "sensor.watt", "hold": "button.pause", "resume": "button.go"}}},
+    {"action": "remove_printer", "data": {"id": "$printers"}},
+    {"action": "load", "data": {"id": "$printers", "slot": 0, "spool": "$spools"}},
+    {"action": "load", "data": {"id": "$printers", "slot": 1, "spool": ""}},
+    {"action": "steer", "data": {"id": "$printers", "what": "$[hold|go]"}},
+    {"action": "job", "data": {"job": {"name": "$[Vase|Krog].gcode", "grams": ["$n", "$n"], "seconds": 3600}}},
+    {"action": "enqueue", "data": {"print": {"name": "$[Vase|Krog].gcode", "grams": "$n", "hours": 2, "material": "PLA"}}},
+    {"action": "unqueue", "data": {"id": "$queue"}},
+    {"action": "first", "data": {"id": "$queue"}},
+    {"action": "add_print", "data": {"print": {"name": "Krog", "start": "$past", "end": "$now", "printer": "$printers", "use": [{"spool": "$spools", "grams": "$n"}]}}},
+    {"action": "fix_print", "data": {"print": {"id": "$prints", "name": "Rettet", "use": [{"spool": "$spools", "grams": "$n"}], "outcome": "$[done|failed]"}}},
+    {"action": "remove_print", "data": {"id": "$prints", "back": true}},
+    {"action": "remove_print", "data": {"id": "$prints", "back": false}},
+    {"action": "best", "data": {"hours": 2, "kwh": 0.3}},
+    {"action": "wait", "data": {"name": "Vase", "at": "$soon"}},
+    {"action": "stop_wait", "data": {"id": "$waiting"}},
+    {"service": "add_print", "data": {"spool": "$spools", "grams": "$n", "hours": 1}},
+    {"service": "get_spools", "data": {}, "answer": true}
+  ]
+}

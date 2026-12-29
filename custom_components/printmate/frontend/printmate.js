@@ -81,7 +81,7 @@ label.check input { width: 22px; min-height: 22px; margin: 0; flex: none; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; margin-top: 8px; }
 summary::before { content: "▸"; margin-right: 8px; }
 details[open] > summary::before { content: "▾"; }
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 12px 18px; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; }
+.toast { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); padding: 12px 18px; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; }
 .badge { padding: 4px 12px; border-radius: 20px; color: #fff; font-weight: 600; white-space: nowrap; }
 .best { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--pm-soft); line-height: 1.6; }
 .row .t small b { display: inline; }

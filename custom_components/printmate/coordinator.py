@@ -295,8 +295,10 @@ class PrintMate:
 
     async def undo(self, key: Any) -> bool:
         """Læg det, der lige blev slettet, tilbage."""
+        before = set(self.book.printers)
         if not self.regrets.use(key):
             return False
+        self.book.let_go(before)
         await self.plan()  # køen får en ny tid, for den gamle kan være gået
         await self.changed()
         return True
@@ -870,6 +872,7 @@ class PrintMate:
         if self.seen is None:
             raise BookError("gone")
         if replace:
+            self.seen.go_on(self.book)
             self.book = self.seen
         else:
             self.book.add_missing(self.seen)
