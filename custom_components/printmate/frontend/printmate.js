@@ -1,5 +1,6 @@
 // PrintMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
 import { dress, lookCss, lookTitle, openLook, wear } from "./look.js";
+import { hubTitle, openHub } from "./hub.js";
 import { averageWatts, price } from "./calc.js";
 import { readFile } from "./slice.js";
 import { DENSITY, TEXT, say } from "./text.js";
@@ -15,7 +16,8 @@ button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--pm); outline-offset: 2px; }
 .page { min-height: 100vh; background: var(--primary-background-color, #f4f4f4); padding-bottom: 40px; }
 header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); background: var(--pm); color: var(--on, #fff); }
-header h1 { margin: 0; font-size: 1.2rem; flex: 1; }
+header h1 { margin: 0; font-size: 1.2rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 420px) { header { gap: 0; padding-inline: 6px; } header h1 { font-size: 1.05rem; padding-left: 4px; } }
 header button { width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; font-size: 1.3rem; }
 nav { display: flex; gap: 8px; padding: 12px; max-width: 900px; margin: 0 auto; }
 nav button { flex: 1; min-height: 44px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
@@ -32,6 +34,10 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .row.late { border-color: #d9822b; }
 .row .t { flex: 1 1 60%; min-width: 0; overflow-wrap: anywhere; }
 .row .t b { display: block; }
+.queue { flex-wrap: nowrap; }
+.queue .t { flex: 1 1 0; }
+.queue .t small { display: block; }
+.queue .x { flex: none; }
 .link { min-height: 44px; border: 0; background: none; padding: 0; text-align: left; }
 .ico { font-size: 1.6rem; }
 .btn { min-height: 44px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
@@ -92,6 +98,7 @@ details[open] > summary::before { content: "▾"; }
 .warn { color: color-mix(in srgb, #b35c00 62%, var(--primary-text-color, #222)); font-weight: 600; }
 .bad-text { color: color-mix(in srgb, #b3261e 62%, var(--primary-text-color, #222)); }
 .line { display: grid; grid-template-columns: 1fr 100px 44px; gap: 8px; align-items: end; }
+.cam { display: block; width: 100%; max-height: 320px; object-fit: cover; border-radius: 14px; margin-top: 10px; background: #0002; }
 .box table, .card table { width: 100%; border-collapse: collapse; }
 td, th { padding: 6px 0; text-align: left; border-bottom: 1px solid var(--line); }
 td:last-child, th:last-child { text-align: right; }
@@ -275,11 +282,23 @@ class Base extends HTMLElement {
     return `<div class="card"><div class="top"><span class="ico" aria-hidden="true">🖨️</span><div class="t"><b>${esc(p.name)}</b><small>${state}${share === null ? "" : ` · ${esc(this.num(share, 0))} %`}</small></div>
         ${slots && this.admin ? `<button class="x" data-act="edit-printer" data-id="${esc(p.id)}" aria-label="${this.t("editPrinter")}">✏️</button>` : ""}</div>
       ${run ? `<div style="margin-top:8px;overflow-wrap:anywhere"><b>${esc(run.name || say(this.lang, "unnamed"))}</b><br><small>${this.t("startedAt", { time: this.time(run.start) })}${run.kwh ? ` · ${esc(this.num(run.kwh))} kWh` : ""}</small></div>${share === null ? "" : `<div class="bar" role="progressbar" aria-valuenow="${Math.round(share)}" aria-valuemin="0" aria-valuemax="100" aria-label="${this.t("progress")}"><i style="width:${share}%"></i></div>`}` : ""}
+      ${this.seen(p)}
       ${p.short.map((x) => `<p class="warn" style="margin:10px 0 0">⚠️ ${this.t("short", { spool: (this.spool(x.spool) || {}).name || "", grams: this.num(x.grams, 0) })}</p>`).join("")}
       ${slots ? `<div class="slots">${p.slots.map((id, i) => {
         const s = this.spool(id);
         return `<button data-act="load" data-id="${esc(p.id)}" data-slot="${i}" aria-label="${this.t("slot", { n: i + 1 })}: ${esc(s ? s.name : say(this.lang, "emptySlot"))}">${this.dot(s)}<span>${s ? `${esc(s.name)}<br><small>${this.t("left", { n: this.num(s.left, 0) })}</small>` : this.t("emptySlot")}</span></button>`;
       }).join("")}</div>` : ""}</div>`;
+  }
+
+  /** Kameraet og knapperne, mens der printes. */
+  seen(p) {
+    if (!p.run) return "";
+    const camera = p.camera && this._hass.states[p.camera];
+    const url = camera && camera.state !== "unavailable" && camera.attributes.entity_picture;
+    const held = p.run.state === "paused";
+    const button = held ? p.resume : p.hold;
+    return `${url ? `<img class="cam" src="${esc(this._hass.hassUrl ? this._hass.hassUrl(url) : url)}&t=${Math.floor(Date.now() / 15e3)}" alt="${this.t("camera")}" loading="lazy" onerror="this.remove()">` : ""}
+      ${button ? `<div class="acts" style="margin-top:10px"><button class="btn" data-act="steer" data-id="${esc(p.id)}" data-what="${held ? "go" : "hold"}">${held ? `▶️ ${this.t("goOn")}` : `⏸️ ${this.t("holdOn")}`}</button></div>` : ""}`;
   }
 
   get admin() {
@@ -288,6 +307,7 @@ class Base extends HTMLElement {
 
   act(act, data, el) {
     if (act === "close") this.dialog.close();
+    else if (act === "steer") this.do("steer", { id: data.id, what: data.what });
     else return false;
     return el !== null;
   }
@@ -310,6 +330,7 @@ class PrintMatePanel extends Base {
     const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : { now: () => this.overview(), filament: () => this.shelf(), prints: () => this.history(), calc: () => this.calcView() }[this.tab]();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>🖨️ PrintMate</h1>
+        <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>
         ${this.data && this.admin ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
       <nav>${["now", "filament", "prints", "calc"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
@@ -350,11 +371,57 @@ class PrintMatePanel extends Base {
     const { waiting } = this.data;
     return `${printers.map((p) => this.printerCard(p)).join("")}
       ${waiting.length ? `<h2>${this.t("waitTitle")}</h2>${waiting.map((w) => `<div class="row"><span class="ico" aria-hidden="true">⚡</span><div class="t"><b>${esc(w.name || say(this.lang, "unnamed"))}</b><small>${esc(this.time(w.at))}</small></div><button class="btn" data-act="stop_wait" data-id="${esc(w.id)}">${this.t("cancel")}</button></div>`).join("")}` : ""}
+      ${this.queueView()}
       ${missing.length ? `<h2>${this.t("missing")}</h2><p class="sub">${this.t("missingHint")}</p>${missing.map((p) => `<div class="row"><div class="t"><b>${esc(p.name || say(this.lang, "unnamed"))}</b><small>${esc(this.time(p.start))}</small></div><button class="btn go" data-act="edit-print" data-id="${esc(p.id)}">${this.t("enter")}</button></div>`).join("")}` : ""}
       ${low.length ? `<h2>${this.t("lowSpools")}</h2>${low.map((s) => `<div class="row">${this.dot(s)}<button class="link t" data-act="edit-spool" data-id="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc([s.material, s.brand].filter(Boolean).join(" · "))} · ${this.t("left", { n: this.num(s.left, 0) })}</small></button>${this.data.can_shop ? `<button class="btn" data-act="shop" data-id="${esc(s.id)}">${s.shopped ? `✓ ${this.t("onList")}` : `🛒 ${this.t("shopAdd")}`}</button>` : ""}</div>`).join("")}` : ""}
       <h2>${this.t("month")}</h2><div class="stats"><div class="stat"><b>${month.prints}</b><small>${this.t("mPrints")}</small></div><div class="stat"><b>${esc(this.money(month.cost))}</b><small>${this.t("mCost")}</small></div><div class="stat"><b>${esc(this.g(month.grams))}</b><small>${this.t("mGrams")}</small></div></div>
       ${month.failed ? `<p class="sub">${this.t("mFailed", { n: month.failed, cost: this.money(month.lost) })}</p>` : ""}
       <div class="acts">${add}${addSpool}</div>`;
+  }
+
+  /** Printkøen: hvad der er det næste, på hvilken printer, med hvilken rulle og hvornår. */
+  queueView() {
+    const { queue, printers } = this.data;
+    if (!printers.length) return "";
+    return `<h2>${this.t("queue")}</h2>${queue.length ? "" : `<p class="sub">${this.t("queueHint")}</p>`}${queue.map((q, i) => {
+      const s = this.spool(q.spool);
+      const p = printers.find((x) => x.id === q.printer);
+      const where = [s && s.name, printers.length > 1 && p && p.name].filter(Boolean).join(" · ");
+      const when = q.told ? this.t("startNow") : q.why ? `⚠️ ${this.t(`why_${q.why}`, { grams: this.num(q.grams, 0), material: q.material })}` : q.at ? esc(this.time(q.at)) : "";
+      return `<div class="row queue">${s ? this.dot(s) : `<span class="ico" aria-hidden="true">🖨️</span>`}<div class="t"><b>${esc(q.name)}</b><small class="${q.told || q.why ? "warn" : ""}">${when}</small><small>${esc(where)}${where ? " · " : ""}${esc(this.g(q.grams))} · ${esc(this.hours(q.hours))}</small></div>${i ? `<button class="x" data-act="first" data-id="${esc(q.id)}" aria-label="${this.t("toFront")}" title="${this.t("toFront")}">⬆️</button>` : ""}<button class="x" data-act="unqueue" data-id="${esc(q.id)}" aria-label="${this.t("remove")}">✕</button></div>`;
+    }).join("")}<div class="acts"><button class="btn" data-act="enqueue">＋ ${this.t("enqueue")}</button></div>`;
+  }
+
+  queueForm(row) {
+    const { jobs, spools } = this.data;
+    const kinds = Object.keys(DENSITY).filter((k) => k !== "Other").map((k) => [k, k]);
+    const usual = (spools.find((s) => s.left > s.low) || spools[0] || {}).material || "PLA";
+    const colors = [...new Map(spools.map((s) => [s.color, s.name])).entries()];
+    this.open(`${this.head(this.t("enqueue"))}<form>
+      ${jobs.length && !row.file ? `<label>${this.t("knownFile")}<select name="job">${this.options([["", say(this.lang, "none")], ...jobs.map((j) => [j.id, j.name])], "")}</select></label>` : ""}
+      ${this.field("name", row.name, 'maxlength="200" required')}
+      <div class="two">${this.field("grams", row.grams ? this.plain(row.grams, 1) : "", 'inputmode="decimal" required')}${this.field("hours", row.hours ? this.plain(row.hours) : "", 'inputmode="decimal" required')}</div>
+      <div class="two"><label>${this.t("material")}<select name="material">${this.options([...kinds, ["Other", say(this.lang, "other_material")]], usual)}</select></label><label>${this.t("color")}<select name="color">${this.options([["", say(this.lang, "anyColor")], ...colors], "")}</select></label></div>
+      <small>${this.t("enqueueHint")}</small>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("enqueue")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div></form>`);
+    const f = this.dialog.querySelector("form").elements;
+    if (f.job) {
+      f.job.addEventListener("change", () => {
+        const job = jobs.find((j) => j.id === f.job.value);
+        if (!job) return;
+        f.name.value = job.name;
+        f.grams.value = this.plain(job.grams.reduce((a, b) => a + b, 0), 1);
+        if (job.seconds) f.hours.value = this.plain(job.seconds / 3600);
+      });
+    }
+    this.onSave = async (data) => {
+      const { job, ...print } = Object.fromEntries(data);
+      if (row.file) await this.saveJob(); // så PrintMate også kender filen, når den starter
+      if (await this.do("enqueue", { print })) {
+        this.dialog.close();
+        this.toast(say(this.lang, "enqueued"));
+      }
+    };
   }
 
   loadForm(id, slot) {
@@ -502,7 +569,7 @@ class PrintMatePanel extends Base {
       <details><summary>${this.t("business")}</summary><div class="two">${["labour", "minutes", "profit", "waste", "vat"].map((k) => this.field(k, this.plain(s[k]), 'inputmode="decimal"')).join("")}</div>${this.admin ? `<button class="btn" type="button" data-act="remember" style="margin-top:10px">${this.t("remember")}</button>` : ""}</details>
       <div class="card" id="result" style="margin-top:14px"></div>
       <div id="cheap"></div>
-      <div id="keep" hidden><button class="btn go" type="button" data-act="save-job">${this.t("saveJob")}</button><br><small>${this.t("saveJobHint")}</small></div></form>
+      <div id="keep" hidden><button class="btn go" type="button" data-act="save-job">${this.t("saveJob")}</button><br><small>${this.t("saveJobHint")}</small>${this.data.printers.length ? `<br><button class="btn" type="button" data-act="enqueue-file" style="margin-top:10px">🖨️ ${this.t("enqueue")}</button>` : ""}</div></form>
       ${this.data.jobs.length ? `<h2>${this.t("jobs")}</h2>${this.data.jobs.slice(0, 20).map((j) => `<div class="row" style="flex-wrap:nowrap"><button class="link t" data-act="use-job" data-id="${esc(j.id)}"><b>${esc(j.name)}</b><small>${esc(this.g(j.grams.reduce((a, b) => a + b, 0)))}${j.seconds ? ` · ${esc(this.hours(j.seconds / 3600))}` : ""}</small></button><button class="x" data-act="remove_job" data-id="${esc(j.id)}" aria-label="${this.t("remove")}">✕</button></div>`).join("")}` : ""}`;
   }
 
@@ -639,6 +706,10 @@ class PrintMatePanel extends Base {
       this.tab = id;
       this.draw();
     } else if (act === "settings") this.settings();
+    else if (act === "hub") openHub(this._hass);
+    else if (act === "enqueue") this.queueForm({});
+    else if (act === "enqueue-file") this.queueForm({ name: this.sliced.name, hours: this.sliced.seconds / 3600, grams: this.sliced.grams.reduce((a, b) => a + b, 0), file: true });
+    else if (act === "unqueue" || act === "first") this.do(act, { id });
     else if (act === "look") openLook(this._hass, "printmate", { accent: "#3f5fa8" });
     else if (act === "new-printer") this.findPrinter();
     else if (act === "pick-printer") this.printerForm(id ? this.found[Number(id)] : {});
@@ -794,6 +865,7 @@ class PrintMatePanel extends Base {
         <label>${this.t("progress")}<select name="progress">${sensors(p.progress, (s) => unit(s) === "%")}</select></label>
         <label>${this.t("file")}<select name="file">${sensors(p.file, (s) => !unit(s))}</select></label>
         <label>${this.t("usage")}<select name="usage">${sensors(p.usage, (s) => ["g", "kg", "mm", "cm", "m"].includes(unit(s)))}</select></label>
+        ${[["camera", ["camera", "image"]], ["hold", ["button"]], ["resume", ["button"]]].map(([k, kinds]) => `<label>${this.t(k)}<select name="${k}">${this.options([["", say(this.lang, "none")], ...this.entities(p[k], (s) => kinds.includes(s.entity_id.split(".")[0]))], p[k] || "")}</select></label>`).join("")}
         <div class="two">${this.field("watts", p.watts || 40, 'inputmode="numeric"')}${this.field("pause", p.pause || 10, 'inputmode="numeric"')}</div><small>${this.t("wattsHint")}</small></details>
       <p class="warn" id="manual">${this.t("noAuto")}</p>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button>${isNew ? "" : `<button class="btn bad" type="button" data-act="remove_printer" data-id="${esc(p.id)}">${this.t("remove")}</button>`}</div></form>`);
@@ -825,6 +897,7 @@ class PrintMatePanel extends Base {
       ${this.field("kwh", this.plain(s.kwh, 4), 'inputmode="decimal"')}
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
       ${this.data.can_shop ? `<input type="hidden" name="has_shop" value="1"><label class="check"><input type="checkbox" name="auto_shop" ${s.auto_shop ? "checked" : ""}>${this.t("autoShop")}</label>` : ""}
+      <label class="check"><input type="checkbox" name="voice" ${s.voice ? "checked" : ""}>${this.t("voice")}</label><small>${this.t("voiceHint")}</small>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>
       <h3>${this.t("backup")}</h3><button class="btn" data-act="backup">💾 ${this.t("backupOpen")}</button>`);
     this.onSave = async (data) => {
@@ -833,7 +906,7 @@ class PrintMatePanel extends Base {
   }
 
   saveSettings(data) {
-    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), phones: data.getAll("phone"), ...(data.has("has_shop") && { auto_shop: data.has("auto_shop") }) } });
+    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), phones: data.getAll("phone"), voice: data.has("voice"), ...(data.has("has_shop") && { auto_shop: data.has("auto_shop") }) } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */

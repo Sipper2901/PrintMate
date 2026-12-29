@@ -24,10 +24,12 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError,
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.http import KEY_HASS
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
+from . import hub
 from .book import DENSITY, Book, BookError
 from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import PrintMate, PrintMateEntry
@@ -54,6 +56,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: PrintMateEntry) -> bool:
     mate = entry.runtime_data = PrintMate(hass, entry)
     await mate.load()
+    await hub.attach(hass, entry)
     url = hass.data[DOMAIN]["url"]
     await panel_custom.async_register_panel(
         hass,
@@ -71,6 +74,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: PrintMateEntry) -> bool:
     hass.data[DOMAIN]["mate"] = mate
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     mate.join()
+
+    async def started(_hass: HomeAssistant) -> None:
+        mate.fill()  # først nu er de andre integrationers enheder her
+        mate.tell()
+
+    entry.async_on_unload(async_at_started(hass, started))
     mate.tell()  # skærme, der allerede er åbne, får alt nu
     return True
 
@@ -208,7 +217,35 @@ async def _stop_wait(mate: PrintMate, data: dict[str, Any]) -> Any:
     return await _save(mate)
 
 
+async def _enqueue(mate: PrintMate, data: dict[str, Any]) -> Any:
+    key = mate.book.enqueue(data["print"])
+    await mate.plan()
+    return await _save(mate, key)
+
+
+async def _unqueue(mate: PrintMate, data: dict[str, Any]) -> Any:
+    mate.book.unqueue(str(data["id"]))
+    await mate.plan()
+    return await _save(mate)
+
+
+async def _first(mate: PrintMate, data: dict[str, Any]) -> Any:
+    mate.book.first(str(data["id"]))
+    await mate.plan()
+    return await _save(mate)
+
+
+async def _steer(mate: PrintMate, data: dict[str, Any]) -> None:
+    if data["what"] not in ("hold", "go"):
+        raise BookError("invalid")
+    await mate.steer(str(data["id"]), data["what"])
+
+
 ACTIONS: dict[str, Action] = {
+    "enqueue": _enqueue,
+    "unqueue": _unqueue,
+    "first": _first,
+    "steer": _steer,
     "shop": _shop,
     "best": _best,
     "wait": _wait,

@@ -14,7 +14,7 @@ test("alle tekster findes på begge sprog og bliver brugt", () => {
     assert.ok(pair.every(Boolean), key);
     const holes = (s) => (s.match(/\{\w+\}/g) || []).sort().join();
     assert.equal(holes(pair[0]), holes(pair[1]), key);
-    if (/^(e|f|c)_/.test(key) || key === "cardTitle") continue; // sat sammen af to dele, eller kortets opsætning
+    if (/^(e|f|c|why)_/.test(key) || key === "cardTitle") continue; // sat sammen af to dele, eller kortets opsætning
     assert.ok(code.includes(`"${key}"`), `${key} bruges ikke`);
   }
   for (const [, key] of code.matchAll(/this\.t\("(\w+)"/g)) assert.ok(TEXT[key], key);

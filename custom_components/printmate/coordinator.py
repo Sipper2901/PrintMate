@@ -18,15 +18,18 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import mates, printers
-from .book import ENTITIES, Book, BookError, total
+from . import hub, mates, post, printers
+from .book import ENTITIES, HELPERS, Book, BookError, clean_name, total
 from .const import DOMAIN, EVENT_DONE, PANEL_URL, SIGNAL, STORAGE_KEY, STORAGE_VERSION
+from .speak import Speak, listed
 
 _LOGGER = logging.getLogger(__name__)
 POWER = {"W": 1, "kW": 1000, "MW": 1_000_000}
 ENERGY = {"Wh": 0.001, "kWh": 1, "MWh": 1000}
 WEIGHT = {"g": 1, "kg": 1000}
 LENGTH = {"mm": 1, "cm": 10, "m": 1000}
+HOLD, GO = "PRINTMATE_HOLD_", "PRINTMATE_GO_"  # knapperne på beskeden
+AHEAD = timedelta(hours=24)  # så længe må et print i køen vente på billig strøm
 TRAY = re.compile(r"^AMS (\d+) Tray (\d+)$")
 SAY = {
     "done": ("{name} er færdig", "{name} is done"),
@@ -47,6 +50,60 @@ SAY = {
     "today_wait": ("Start {name}", "Start {name}"),
     "buy": ("Filament: {name}", "Filament: {name}"),
     "left": ("Der er ca. {grams} g tilbage.", "About {grams} g left."),
+    "stopped": ("{name} er gået i stå", "{name} has stopped"),
+    "stopped_text": (
+        "{printer} er på pause. Se efter den.",
+        "{printer} is paused. Go and check it.",
+    ),
+    "hold": ("Pause", "Pause"),
+    "go": ("Fortsæt", "Resume"),
+    "with": ("Brug {spool} i {printer}.", "Use {spool} in {printer}."),
+    "on": ("Brug {printer}.", "Use {printer}."),
+    "follow": ("Følg {name}", "Follow {name}"),
+    "price": ("Brug WattMates elpris", "Use WattMate's electricity price"),
+    "v_idle": ("Der bliver ikke printet lige nu.", "Nothing is printing right now."),
+    "v_run": ("{name} er i gang", "{name} is printing"),
+    "v_at": ("{name} er {progress} procent færdig", "{name} is {progress} percent done"),
+    "v_done": ("{text} og er færdig omkring kl. {time}.", "{text} and will finish around {time}."),
+    "v_none": ("Den rulle kender jeg ikke.", "I don't know that spool."),
+    "v_empty": ("Der er ingen ruller i PrintMate.", "There are no spools in PrintMate."),
+    "v_left": ("{spool} har {grams} gram", "{spool} has {grams} grams"),
+    "v_held": ("{name} er sat på pause.", "{name} is paused."),
+    "v_went": ("{name} fortsætter.", "{name} is resuming."),
+    "v_cannot": (
+        "Jeg kan ikke styre printeren. Vælg dens knapper i PrintMate.",
+        "I can't control the printer. Choose its buttons in PrintMate.",
+    ),
+    "v_queue": ("Det næste i køen er {name}, {time}.", "Next in the queue is {name}, {time}."),
+    "v_queue_none": ("Køen er tom.", "The queue is empty."),
+    "v_clock": ("kl. {time}", "at {time}"),
+    "v_unplanned": ("uden et tidspunkt endnu", "with no time yet"),
+}
+SENTENCES = {
+    "status": [
+        "hvor langt er (printeren|printet|3d printeren)",
+        "hvornår er (printeren|printet|3d printet) færdig[t]",
+        "how far is the [3d] (printer|print)",
+        "when (is|will) the [3d] print [be] (done|finished|ready)",
+    ],
+    "left": [
+        "hvor meget filament er der tilbage",
+        "hvor meget er der tilbage af {spool} filament",
+        "how much filament is left",
+        "how much {spool} filament is left",
+    ],
+    "hold": [
+        "sæt (printeren|printet) på pause",
+        "pause the [3d] (printer|print)",
+    ],
+    "go": [
+        "fortsæt (printeren|printet)",
+        "(resume|continue) the [3d] (printer|print)",
+    ],
+    "queue": [
+        "hvad er det næste (der skal printes|print|i printkøen)",
+        "(what is|what's) next in the print queue",
+    ],
 }
 
 CENTS = ("øre", "öre", "ore", "ct", "cent", "cents", "c", "p", "gr", "¢")
@@ -65,6 +122,10 @@ class PrintMate:
         self._stop_watch: CALLBACK_TYPE | None = None
         self._shopping = False
         self._shop_again = self.now
+        self._planning = False
+        self.speak = Speak(
+            hass, "PrintMate", SENTENCES, self.spoken, lambda: self.book.settings["voice"]
+        )
 
     async def load(self) -> None:
         self.book = Book(await self.store.async_load())
@@ -72,6 +133,10 @@ class PrintMate:
         self.entry.async_on_unload(self._unwatch)
         self.entry.async_on_unload(async_track_time_change(self.hass, self._minute, second=0))
         self.entry.async_on_unload(async_dispatcher_connect(self.hass, mates.APPS, self._mates))
+        pressed = self.hass.bus.async_listen("mobile_app_notification_action", self._pressed)
+        self.entry.async_on_unload(pressed)
+        self.speak.listen()
+        self.entry.async_on_unload(self.speak.stop)
 
     @property
     def now(self) -> datetime:
@@ -100,6 +165,7 @@ class PrintMate:
     async def changed(self) -> None:
         """Gem, og fortæl det til skærme og enheder."""
         self.watch()
+        self.speak.listen()
         await self.store.async_save(self.book.dump())
         self.tell()
         self.buy()
@@ -121,6 +187,8 @@ class PrintMate:
                 f"/{PANEL_URL}",
                 today=self.for_today,
                 counts=self.counts,
+                setup=self.setup,
+                use_setup=self.use_setup,
             )
         )
         self.buy()
@@ -165,6 +233,229 @@ class PrintMate:
                 }
             )
         return rows
+
+    # --- kom i gang ------------------------------------------------------------------------
+
+    def _price_sensor(self) -> str:
+        """WattMates elpris nu, når den er her."""
+        entities = er.async_get(self.hass).entities.values()
+        ours = (e.entity_id for e in entities if e.platform == "wattmate" and e.domain == "sensor")
+        return next((e for e in sorted(ours) if self._unit(e).casefold().endswith("/kwh")), "")
+
+    def setup(self) -> list[dict[str, Any]]:
+        """Det, PrintMate selv har fundet i Home Assistant."""
+        danish = (self.hass.config.language or "en").startswith("da")
+        taken = {p["device"] for p in self.book.printers.values()}
+        rows = [
+            {
+                "id": f"printer:{p['device']}",
+                "icon": "🖨️",
+                "text": self.say("follow", name=p["name"]),
+                "done": p["device"] in taken,
+            }
+            for p in self.find()
+        ]
+        if self._price_sensor():
+            done = bool(self.book.settings["price"])
+            rows.append({"id": "price", "icon": "⚡", "text": self.say("price"), "done": done})
+        phones = {"phones": self.book.settings["phones"]}
+        return [*rows, *hub.setup_rows(self.hass, danish, phones)]
+
+    async def use_setup(self, ids: list[str]) -> None:
+        rows = {r["id"]: r for r in self.setup() if not r["done"] and r["id"] in ids}
+        for printer in self.find():
+            if f"printer:{printer['device']}" in rows:
+                self.book.save_printer({**printer, "tell": True})
+        if "price" in rows:
+            self.book.set_settings({"price": self._price_sensor()})
+        if "phones" in rows:
+            self.book.set_settings({"phones": rows["phones"]["value"]})
+        await self.changed()
+        for key in list(self.book.printers):
+            await self._look(key)
+
+    # --- stemme ----------------------------------------------------------------------------
+
+    async def spoken(self, what: str, slots: dict[str, str]) -> str:
+        danish = (self.hass.config.language or "en").startswith("da")
+        running = {k: p for k, p in self.book.printers.items() if p["run"]}
+        if what == "status":
+            lines = []
+            for printer in running.values():
+                run, done = printer["run"], self._done_at(printer["run"])
+                name = run["name"] or printer["name"]
+                if run["progress"] is None:
+                    text = self.say("v_run", name=name)
+                else:
+                    text = self.say("v_at", name=name, progress=round(run["progress"]))
+                if done:
+                    clock = f"{done.astimezone(self.zone):%H:%M}"
+                    lines.append(self.say("v_done", text=text, time=clock))
+                else:
+                    lines.append(f"{text}.")
+            return " ".join(lines) or self.say("v_idle")
+        if what == "left":
+            rows, wanted = list(self.book.spools.values()), slots.get("spool", "").casefold()
+            if not rows:
+                return self.say("v_empty")
+            if wanted:
+                rows = [
+                    s
+                    for s in rows
+                    if wanted in f"{s['brand']} {s['material']} {s['name']}".casefold()
+                ]
+                if not rows:
+                    return self.say("v_none")
+            rows.sort(key=lambda s: s["left"])
+            names = [
+                self.say("v_left", spool=s["name"], grams=max(0, round(s["left"])))
+                for s in rows[:5]
+            ]
+            return f"{listed(names, danish)}."
+        if what == "queue":
+            if not self.book.queue:
+                return self.say("v_queue_none")
+            row = self.book.queue[0]
+            when = self.say("v_unplanned")
+            if at := dt_util.parse_datetime(row["at"] or ""):
+                when = self.say("v_clock", time=f"{at.astimezone(self.zone):%H:%M}")
+            return self.say("v_queue", name=row["name"], time=when)
+        if not running:
+            return self.say("v_idle")
+        for key, printer in running.items():
+            if printer[{"hold": "hold", "go": "resume"}[what]]:
+                await self.steer(key, what)
+                word = "v_held" if what == "hold" else "v_went"
+                return self.say(word, name=printer["name"])
+        return self.say("v_cannot")
+
+    # --- pause og kamera -------------------------------------------------------------------
+
+    async def steer(self, key: str, what: str) -> None:
+        """Tryk på printerens egen knap: hold = pause, go = fortsæt."""
+        printer = self.book.printer(key)
+        button = printer["hold" if what == "hold" else "resume"]
+        if not button or self.hass.states.get(button) is None:
+            raise BookError("button")
+        if printer["run"]:
+            printer["run"]["asked"] = what == "hold"  # så siges der ikke, at den er gået i stå
+        try:
+            await self.hass.services.async_call(
+                "button", "press", {"entity_id": button}, blocking=True
+            )
+        except Exception:
+            if printer["run"]:  # vi nåede det ikke, så næste pause er ikke vores
+                printer["run"]["asked"] = False
+            raise
+
+    async def _pressed(self, event: Event) -> None:
+        action = str(event.data.get("action") or "")
+        for start, what in ((HOLD, "hold"), (GO, "go")):
+            key = action.removeprefix(start)
+            printer = self.book.printers.get(key)
+            # Trykket kan komme fra en gammel besked, så der skal stadig være et print
+            if key == action or printer is None or not printer["run"]:
+                continue
+            try:
+                await self.steer(key, what)
+            except (BookError, HomeAssistantError) as err:
+                _LOGGER.warning("%s kunne ikke styres: %s", printer["name"], err)
+
+    def _photo(self, printer: dict[str, Any]) -> str:
+        """Kameraets billede. Telefonen henter det selv, med sit eget login."""
+        camera = printer["camera"] or ""
+        state = self.hass.states.get(camera) if camera else None
+        if state is None or state.state == "unavailable":
+            return ""
+        return f"/api/{camera.split('.')[0]}_proxy/{camera}"
+
+    def _help(self, key: str, *buttons: str) -> dict[str, Any]:
+        """Billede og knapper til en besked om printeren."""
+        printer = self.book.printers[key]
+        rows = {"hold": (HOLD, printer["hold"]), "go": (GO, printer["resume"])}
+        return {
+            "image": self._photo(printer),
+            "actions": [
+                {"action": rows[b][0] + key, "title": self.say(b)} for b in buttons if rows[b][1]
+            ],
+        }
+
+    async def _stopped(self, key: str) -> None:
+        """Printet er på pause, og det er ikke os, der har bedt om det."""
+        printer = self.book.printers[key]
+        name = printer["run"]["name"] or self.say("print")
+        text = self.say("stopped_text", printer=printer["name"])
+        await self._push(
+            self.say("stopped", name=name), text, f"printmate-{key}", "now", **self._help(key, "go")
+        )
+
+    # --- printkøen -------------------------------------------------------------------------
+
+    def _free(self) -> dict[str, datetime]:
+        """Hvornår hver printer er ledig."""
+        free = {}
+        for key, printer in self.book.printers.items():
+            free[key] = self.now
+            if run := printer["run"]:
+                done = self._done_at(run)
+                job = self.book.jobs.get(clean_name(run["name"])) or {}
+                planned = datetime.fromisoformat(run["start"]) + timedelta(
+                    seconds=job.get("seconds") or 3600
+                )
+                free[key] = max(self.now, done or planned)
+        return free
+
+    async def plan(self) -> None:
+        """Giv alt i køen en printer, en rulle og den billigste tid. Det første kommer først."""
+        if self._planning:
+            return
+        self._planning = True
+        try:
+            free, used = self._free(), {}
+            for printer in self.book.printers.values():
+                for spool, grams in self.book.job_use(printer, (printer["run"] or {}).get("name")):
+                    used[spool] = used.get(spool, 0) + grams
+            for row in list(self.book.queue):
+                if not row["told"]:
+                    printer, spool, why = self.book.pick(row, free, used)
+                    at = free.get(printer)
+                    if at and not why:
+                        kwh = row["hours"] * self.book.watts(printer) / 1000
+                        need = {"hours": max(row["hours"], 0.1), "kwh": max(kwh, 0.01)}
+                        until = at + timedelta(hours=row["hours"]) + AHEAD
+                        need.update(after=at, before=until)
+                        if best := await mates.call(self.hass, "wattmate", "best", need):
+                            at = best["start"]
+                    row.update(
+                        printer=printer, spool=spool, why=why,
+                        at=at.isoformat() if at and not why else None,
+                    )  # fmt: skip
+                if row["at"]:
+                    start = max(
+                        datetime.fromisoformat(row["at"]), free.get(row["printer"], self.now)
+                    )
+                    free[row["printer"]] = start + timedelta(hours=row["hours"])
+                    used[row["spool"]] = used.get(row["spool"], 0) + row["grams"]
+        finally:
+            self._planning = False
+
+    async def _next(self) -> bool:
+        """Sig til, når det er tid til det næste i køen."""
+        told = False
+        for row in list(self.book.queue):
+            at = dt_util.parse_datetime(row["at"] or "")
+            printer = self.book.printers.get(row["printer"])
+            if row["told"] or at is None or printer is None or at > self.now or printer["run"]:
+                continue
+            if any(r["told"] and r["printer"] == row["printer"] for r in self.book.queue):
+                continue  # det forrige er ikke startet endnu
+            row["told"], told = self.now.isoformat(), True
+            spool = self.book.spools.get(row["spool"])
+            key = "with" if spool else "on"
+            text = self.say(key, printer=printer["name"], spool=spool["name"] if spool else "")
+            title = self.say("now", name=row["name"])
+            await self._push(title, text, f"printmate-queue-{row['id']}", "now")
+        return told
 
     def _done_at(self, run: dict[str, Any]) -> datetime | None:
         """Regnet ud fra, hvor langt printet er nået. Ikke et løfte, og ikke i begyndelsen."""
@@ -312,6 +603,7 @@ class PrintMate:
             times = ENERGY.get(unit) if counter else POWER.get(unit)
             value = None if value is None or times is None else value * times
             watts = self.book.measure(key, value, counter, self.now)
+        before = (printer["run"] or {}).get("state")
         news = self.book.follow(
             key,
             {
@@ -324,7 +616,17 @@ class PrintMate:
             },
             self.now,
         )
+        begun = self.book.begun(key)
         if news is None:
+            run = printer["run"]
+            if run and run["state"] != before:
+                if run["state"] == "printing":
+                    run["asked"] = False
+                elif run["state"] == "paused" and printer["tell"] and not run.get("asked"):
+                    await self._stopped(key)
+                await self.changed()
+            elif begun:
+                await self.changed()
             return
         if news != "start":
             await self._finished(key, news)
@@ -340,26 +642,35 @@ class PrintMate:
             if printer and (run := printer["run"]) and not run.get("warned"):
                 if short := self.book.short(key):
                     run["warned"] = True
-                    await self._warn(printer, short)
+                    await self._warn(key, short)
         if ready := self.book.ready(self.now):
             await self.changed()
             for row in ready:
                 title = self.say("now", name=row["name"] or self.say("print"))
-                await self._push(title, self.say("cheap"), f"printmate-wait-{row['id']}")
+                await self._push(title, self.say("cheap"), f"printmate-wait-{row['id']}", "now")
+        if self.book.queue:
+            fresh = self.now.minute % 15 == 0
+            if fresh:
+                await self.plan()
+            if await self._next() or fresh:
+                await self.changed()
         running = any(p["run"] for p in self.book.printers.values())
         if running and self.now.minute % 5 == 0:
             await self.changed()
         elif running:
             self.tell()
 
-    async def _warn(self, printer: dict[str, Any], short: list[tuple[str, float]]) -> None:
+    async def _warn(self, key: str, short: list[tuple[str, float]]) -> None:
+        printer = self.book.printers[key]
         if printer["tell"]:
             rows = [
                 self.say("missing", spool=self.book.spools[s]["name"], grams=round(g))
                 for s, g in short
             ]
             title = self.say("short", name=printer["name"])
-            await self._push(title, "\n".join(rows), "printmate-short")
+            await self._push(
+                title, "\n".join(rows), "printmate-short", "now", **self._help(key, "hold")
+            )
 
     async def _finished(self, key: str, row: dict[str, Any]) -> None:
         keep = ("id", "name", "printer_name", "start", "end", "outcome", "kwh")
@@ -376,7 +687,8 @@ class PrintMate:
             else:
                 text = self.say("ask", time=time)
             title = self.say(row["outcome"], name=name)
-            await self._push(title, text, f"printmate-{key}")
+            level = "now" if row["outcome"] == "failed" else "normal"
+            await self._push(title, text, f"printmate-{key}", level, **self._help(key))
         await self.tell_low()
 
     async def tell_low(self) -> None:
@@ -393,7 +705,8 @@ class PrintMate:
         entities, devices = er.async_get(self.hass), dr.async_get(self.hass)
         by_device: dict[str, list[dict[str, Any]]] = {}
         for e in entities.entities.values():
-            if e.device_id and e.domain == "sensor" and not e.disabled_by:
+            wanted = e.domain in ("sensor", "button", "camera", "image")
+            if e.device_id and wanted and not e.disabled_by:
                 options = (e.capabilities or {}).get("options")
                 by_device.setdefault(e.device_id, []).append(
                     {
@@ -406,11 +719,24 @@ class PrintMate:
                 )
         found = []
         for device_id, rows in by_device.items():
-            device, sensors = devices.async_get(device_id), printers.find(rows)
+            device = devices.async_get(device_id)
+            sensors = {**printers.find(rows), **printers.helpers(rows)}
             if device and printers.is_printer(rows, sensors):
                 name = device.name_by_user or device.name or ""
                 found.append({"device": device_id, "name": name, **sensors})
         return sorted(found, key=lambda r: r["name"].casefold())
+
+    @callback
+    def fill(self) -> None:
+        """Printere fra før kamera og knapper: find dem selv, så ingen skal vælge dem."""
+        new = [p for p in self.book.printers.values() if any(p[k] is None for k in HELPERS)]
+        if not new:
+            return
+        found = {p["device"]: p for p in self.find()}
+        for printer in new:
+            for name in HELPERS:
+                if printer[name] is None:
+                    printer[name] = found.get(printer["device"], {}).get(name, "")
 
     # --- backup ----------------------------------------------------------------------------
 
@@ -428,18 +754,25 @@ class PrintMate:
     # --- beskeder --------------------------------------------------------------------------
 
     async def test(self) -> int:
-        return await self._push("PrintMate", "🖨️ ✓", "printmate-test")
+        return await self._push("PrintMate", "🖨️ ✓", "printmate-test", "now")
 
-    async def _push(self, title: str, message: str, tag: str) -> int:
+    async def _push(
+        self, title: str, message: str, tag: str, level: str = "normal",
+        actions: list[dict[str, str]] | None = None, image: str = "",
+    ) -> int:  # fmt: skip
         """Send til de valgte telefoner. Svarer med, hvor mange der fik den."""
         data: dict[str, Any] = {"tag": tag, "url": "/printmate", "clickAction": "/printmate"}
+        if actions:
+            data["actions"] = actions
+        if image:
+            data["image"] = image
         sent = 0
         for phone in self.book.settings["phones"]:
             if not self.hass.services.has_service("notify", phone):
                 continue
             try:
-                await self.hass.services.async_call(
-                    "notify", phone, {"title": title, "message": message, "data": data}, True
+                await post.send(
+                    self.hass, phone, {"title": title, "message": message, "data": data}, level
                 )
                 sent += 1
             except HomeAssistantError as err:
