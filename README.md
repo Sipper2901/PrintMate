@@ -13,6 +13,10 @@
 - 🖨️ **Alle 3D-printere.** Med integration, kun med en strømmåler eller helt uden forbindelse.
 - 🧵 **Styr på filamentet.** Se, hvad der er tilbage på hver rulle, og hvor den sidder. Du kan også veje dig frem.
 - ⚠️ **Besked før det går galt.** Få at vide, når en rulle snart er tom, eller når der mangler filament til det print, der kører.
+- 📋 **Printkø.** Læg prints i kø, så finder PrintMate en rulle, der rækker, en ledig printer og det billigste tidspunkt med [WattMate](https://github.com/Sipper2901/WattMate). Du får besked, når det er tid. Du starter selv printet.
+- 📷 **Kamera og pause.** Se printet på kortet og i beskeden, og sæt det på pause derfra, når printerens integration har kamera og knapper.
+- 🛑 **Gået i stå.** Få besked med det samme, når printeren selv går på pause.
+- 🎙️ **Spørg Assist:** *Hvor langt er printet?*, *Hvor meget filament er der tilbage?* eller *Sæt printeren på pause*.
 - 💰 **Pris på hvert print:** filament, strøm og slid på printeren. Mislykkede prints tæller som spild.
 - 🏷️ **Salgspris.** Læg løn, spild, avance og moms til, også pr. stk.
 - 📄 **Læs filen fra sliceren.** Vælg en gcode, bgcode eller 3mf, så kommer gram og tid selv. Husk filen, så bliver filamentet trukket fra, når den er printet.
@@ -34,6 +38,17 @@ Hvor meget filament der er brugt, kommer fra det første af disse, der findes:
 1. En fil, du har bedt PrintMate huske under **Pris**.
 2. Printerens egen sensor. Bambu Lab og Klipper har sådan en. Mange andre har ikke.
 3. Dig. PrintMate viser printet under *Mangler filament*, og du skriver gram.
+
+## ✨ Alle Mate-apps under ét
+
+Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine apps kan bruge.
+
+- ☀️ **I dag.** Det vigtigste fra alle apps ét sted. Om aftenen viser den også, hvad der er åbent eller tændt, før I går i seng.
+- 📷 **Scan hvad som helst.** Tag et billede af en kvittering, en flaske, en rulle filament, en pakkebesked eller et typeskilt, så åbner den rigtige app med felterne udfyldt. Det kræver en AI, der kan se billeder. Billedet sendes kun til den, du har valgt i Home Assistant.
+- 🎉 **Gæster** og 🧳 **Vi rejser.** Ét tryk gør alle apps klar til gæsterne eller sætter hjemmet på pause, til I er hjemme igen.
+- 💰 **Sparet.** Hvad apps'ene har sparet dig for denne måned og i år. Skøn er markeret.
+- 🔔 **Beskeder.** Ro om natten, vent til jeg er hjemme, og flere beskeder samlet til én. Røg, vand, ure og andet, der haster, kommer altid igennem.
+- 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
 
 ## Sammen med de andre Mate-apps
 

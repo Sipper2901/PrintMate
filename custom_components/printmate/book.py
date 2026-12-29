@@ -19,11 +19,14 @@ DENSITY = {
     "PVA": 1.23, "HIPS": 1.03, "PP": 0.9, "Resin": 1.1, "Other": 1.24,
 }  # fmt: skip
 ENTITIES = ("status", "progress", "file", "usage")
+HELPERS = ("camera", "hold", "resume")  # kamera, og knapperne til pause og fortsæt
 SETTINGS: dict[str, Any] = {
     "price": "", "kwh": 2.5, "phones": [], "labour": 0.0, "minutes": 0.0, "profit": 50.0,
-    "waste": 5.0, "vat": 25.0, "auto_shop": True,
+    "waste": 5.0, "vat": 25.0, "auto_shop": True, "voice": True,
 }  # fmt: skip
 MAX_WAIT = 20  # planlagte starter
+MAX_QUEUE = 50
+ROOM = 5  # gram, der skal være til overs på en rulle
 LATE = timedelta(hours=6)  # så gammel en plan bliver ikke sagt
 GONE = timedelta(minutes=30)  # så længe må en printer være væk, før printet regnes for slut
 CALM = timedelta(minutes=2)  # nogle printere siger kort "ledig" midt i et print
@@ -87,11 +90,15 @@ class Book:
         self.jobs: dict[str, dict[str, Any]] = data.get("jobs") or {}  # filer fra sliceren
         # Prints, der venter på billig strøm: {id, name, at}
         self.waiting: list[dict[str, Any]] = data.get("waiting") or []
+        # Printkøen: det, man har bedt om, og den rulle, printer og tid, det har fået
+        self.queue: list[dict[str, Any]] = data.get("queue") or []
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         self.price_now: float | None = None  # elprisen, når den kommer fra en sensor
         for spool in self.spools.values():
             spool.setdefault("shopped", False)
         for key, printer in self.printers.items():
+            for name in HELPERS:
+                printer.setdefault(name, None)  # None = der er ikke ledt efter den endnu
             if not printer.get("total"):  # fra før der blev talt: begynd med det, der huskes
                 printer["total"] = {"runs": 0, "hours": 0.0}
                 for row in self.prints:
@@ -109,6 +116,7 @@ class Book:
             "prints": self.prints,
             "jobs": self.jobs,
             "waiting": self.waiting,
+            "queue": self.queue,
             "settings": self.settings,
         }
 
@@ -185,7 +193,7 @@ class Book:
         row = {
             "name": name,
             "device": _text(raw.get("device"), 100),
-            **{k: _text(raw.get(k), 255) for k in ENTITIES},
+            **{k: _text(raw.get(k), 255) for k in (*ENTITIES, *HELPERS)},
             "meter": meter,
             "watts": _number(raw.get("watts"), 1, 5000) or 40.0,
             "pause": int(_number(raw.get("pause"), 1, 180) or 10),
@@ -587,6 +595,101 @@ class Book:
             self.waiting = [r for r in self.waiting if r not in found]
         return [r for r in found if now - _time(r["at"]) < LATE]
 
+    # --- printkøen --------------------------------------------------------------------------
+
+    def enqueue(self, raw: Mapping[str, Any]) -> str:
+        """Læg et print i kø. Kendes filen, er gram og tid der allerede."""
+        if len(self.queue) >= MAX_QUEUE:
+            raise BookError("full")
+        name = _text(raw.get("name"), 200)
+        if not name:
+            raise BookError("name")
+        job = self.jobs.get(clean_name(name)) or {}
+        colors = sum(1 for g in job.get("grams") or [] if g > 0)
+        grams = _number(raw.get("grams"), 0, 100_000) or sum(job.get("grams") or [])
+        hours = _number(raw.get("hours"), 0, 1000) or (job.get("seconds") or 0) / 3600
+        if not grams:
+            raise BookError("grams")
+        if not hours:
+            raise BookError("hours")
+        color = str(raw.get("color") or "").casefold()
+        row = {
+            "id": new_id(),
+            "name": name,
+            "grams": round(grams, 1),
+            "hours": round(hours, 2),
+            "material": raw.get("material") if raw.get("material") in DENSITY else "PLA",
+            "color": color if COLOR.match(color) else "",
+            "many": colors > 1,  # flere farver bruger de ruller, der sidder i printeren
+            "printer": "",
+            "spool": "",
+            "at": None,
+            "why": "",
+            "told": False,
+        }
+        self.queue.append(row)
+        return row["id"]
+
+    def unqueue(self, key: str) -> None:
+        if not any(r["id"] == key for r in self.queue):
+            raise BookError("gone")
+        self.queue = [r for r in self.queue if r["id"] != key]
+
+    def first(self, key: str) -> None:
+        """Flyt et print forrest."""
+        row = next((r for r in self.queue if r["id"] == key), None)
+        if row is None:
+            raise BookError("gone")
+        self.queue = [row, *(r for r in self.queue if r is not row)]
+
+    def pick(
+        self, row: Mapping[str, Any], free: Mapping[str, datetime], used: Mapping[str, float]
+    ) -> tuple[str, str, str]:
+        """(printer, rulle, hvorfor ikke). Først en rulle, der sidder i og rækker. Ellers den,
+        der rækker med mindst til overs, så resterne bliver brugt."""
+        soon = sorted(free, key=lambda k: free[k])
+        if not soon:
+            return "", "", "printer"
+        if row["many"]:
+            return soon[0], "", ""
+        at = {s: k for k, p in self.printers.items() for s in p["slots"] if s}
+        fits = []
+        for key, spool in self.spools.items():
+            left = spool["left"] - used.get(key, 0)
+            if spool["material"] != row["material"] or left < row["grams"] + ROOM:
+                continue
+            if row["color"] and spool["color"] != row["color"]:
+                continue
+            fits.append((key not in at, left, key))
+        if not fits:
+            return soon[0], "", "spool"
+        spool = min(fits)[2]
+        return at.get(spool, soon[0]), spool, ""
+
+    def watts(self, key: str) -> float:
+        """Hvad printeren bruger i gennemsnit. Et skøn på 100 W, når intet er målt."""
+        rows = [p for p in self.prints[-50:] if p["printer"] == key and p["measured"]]
+        hours = sum((_time(p["end"]) - _time(p["start"])) / timedelta(hours=1) for p in rows)
+        if hours:
+            return sum(p["kwh"] for p in rows) / hours * 1000 or 100.0
+        return (self.printers.get(key) or {}).get("average") or 100.0
+
+    def begun(self, key: str) -> bool:
+        """Printeren er gået i gang. Er det noget fra køen, er det ikke i kø mere."""
+        run = self.printers[key]["run"]
+        if run is None or run.get("queued") or not self.queue:
+            return False
+        name = clean_name(run["name"])
+        row = next((r for r in self.queue if name and clean_name(r["name"]) == name), None)
+        if row is None:  # et andet navn, men man er lige blevet bedt om at starte det
+            told = (r for r in self.queue if r["told"] and r["printer"] == key)
+            row = next((r for r in told if r["told"] <= run["start"]), None)
+            if row is None or (not name and self.printers[key]["file"]):  # navnet er på vej
+                return False
+        run["queued"] = True
+        self.queue = [r for r in self.queue if r is not row]
+        return True
+
     # --- indstillinger, backup og tal ------------------------------------------------------
 
     def set_settings(self, raw: Mapping[str, Any]) -> None:
@@ -601,8 +704,9 @@ class Book:
         for name, top in {**tops, "vat": 100}.items():
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
-        if "auto_shop" in raw:
-            new["auto_shop"] = raw["auto_shop"] is True
+        for name in ("auto_shop", "voice"):
+            if name in raw:
+                new[name] = raw[name] is True
         self.settings = new
 
     @classmethod
@@ -697,6 +801,7 @@ class Book:
             "prints": [{**p, "cost": total(p)} for p in reversed(self.prints[-100:])],
             "jobs": [{**j, "id": k} for k, j in reversed(self.jobs.items())],
             "waiting": self.waiting,
+            "queue": self.queue,
             "settings": self.settings,
             "month": self.month(now, zone),
             "rate": round(self.rate_now, 4),

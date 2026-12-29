@@ -13,6 +13,10 @@
 - 🖨️ **Every 3D printer.** With an integration, with only a power meter, or not connected at all.
 - 🧵 **Filament under control.** See what is left on each spool and where it is loaded. You can also weigh it.
 - ⚠️ **A warning before it goes wrong.** Know when a spool is almost empty, or when the running print needs more filament than you have.
+- 📋 **Print queue.** Queue your prints, and PrintMate finds a spool with enough on it, a free printer and the cheapest time with [WattMate](https://github.com/Sipper2901/WattMate). You are told when it is time. You start the print yourself.
+- 📷 **Camera and pause.** See the print on the card and in the message, and pause it from there, when the printer's integration has a camera and buttons.
+- 🛑 **Stopped.** Get a message right away when the printer pauses by itself.
+- 🎙️ **Ask Assist:** *How far is the print?*, *How much filament is left?* or *Pause the printer*.
 - 💰 **The cost of every print:** filament, power and wear on the printer. Failed prints count as waste.
 - 🏷️ **Selling price.** Add labour, waste, profit and VAT, also per item.
 - 📄 **Read the file from the slicer.** Choose a gcode, bgcode or 3mf, and grams and time fill in by themselves. Remember the file, and the filament is deducted once it is printed.
@@ -34,6 +38,17 @@ The amount of filament used comes from the first of these that exists:
 1. A file you asked PrintMate to remember under **Price**.
 2. The printer's own sensor. Bambu Lab and Klipper have one. Many others don't.
 3. You. PrintMate shows the print under *Filament missing*, and you enter the grams.
+
+## ✨ All Mate apps in one
+
+Tap ✨ at the top. The menu is the same in all seven apps and only shows what your apps can use.
+
+- ☀️ **Today.** The most important things from every app in one place. In the evening it also shows what is open or on before you go to bed.
+- 📷 **Scan anything.** Take a photo of a receipt, a bottle, a filament spool, a parcel message or a rating plate, and the right app opens with the fields filled in. It needs an AI that can read photos. The photo is only sent to the one you have chosen in Home Assistant.
+- 🎉 **Guests** and 🧳 **We're going away.** One tap gets every app ready for your guests, or puts the home on pause until you are back.
+- 💰 **Saved.** What the apps have saved you this month and this year. Estimates are marked.
+- 🔔 **Notifications.** Quiet at night, wait until I'm home, and several messages gathered into one. Smoke, water, timers and other urgent things always get through.
+- 🚀 **Get started.** See what the app has found in your Home Assistant and set it up with one tap.
 
 ## Together with the other Mate apps
 

@@ -95,3 +95,28 @@ def is_printer(entities: list[dict[str, Any]], found: dict[str, str]) -> bool:
     known = any(e.get("platform") in PLATFORMS for e in entities)
     sure = "progress" in found and any("print" in e["id"] for e in entities)
     return ("status" in found or "progress" in found) if known else "status" in found and sure
+
+
+HELP = {
+    "camera": ("camera", "image"),
+    "hold": ("button",),
+    "resume": ("button",),
+}
+
+
+def helpers(entities: Iterable[dict[str, Any]]) -> dict[str, str]:
+    """Kameraet og knapperne til pause og fortsæt, når printeren har dem."""
+    out: dict[str, str] = {}
+    for e in entities:
+        kind, key = e["id"].split(".", 1)[0], _key(e)
+        for name, kinds in HELP.items():
+            if kind not in kinds or name in out:
+                continue
+            if name == "hold" and not re.search(r"(?<!un)pause", key):
+                continue
+            if name == "resume" and not re.search(r"resume|unpause|continue", key):
+                continue
+            if kind == "image" and not re.search(r"camera|snapshot|webcam", key):
+                continue  # et billede af filen er ikke et billede af printet
+            out[name] = e["id"]
+    return out
