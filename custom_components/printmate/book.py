@@ -127,6 +127,11 @@ class Book:
             raise BookError("gone")
         return self.spools[key]
 
+    def room(self, count: int) -> None:
+        """Er der plads til så mange nye ruller?"""
+        if count and len(self.spools) + count > MAX_SPOOLS:
+            raise BookError("full")
+
     def save_spool(self, raw: Mapping[str, Any]) -> str:
         key = str(raw.get("id") or "")
         old = self.spool(key) if key else {}

@@ -1,5 +1,7 @@
 """PrintMate i Home Assistant."""
 
+from unittest.mock import patch
+
 import pytest
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -62,6 +64,11 @@ async def test_fra_printer_til_pris(hass, entry, hass_ws_client, freezer) -> Non
 
     data = {"spool": {"name": "Rød", "price": 200}, "more": 1}
     spool = (await ask(ws, "spool", data))["result"]["id"]
+    assert float(hass.states.get("sensor.printmate_filament_left").state) == 2000
+    with patch(
+        "custom_components.printmate.book.MAX_SPOOLS", 3
+    ):  # plads til én, så ingen bliver gemt
+        assert (await ask(ws, "spool", data))["error"]["code"] == "full"
     assert float(hass.states.get("sensor.printmate_filament_left").state) == 2000
     hass.states.async_set("sensor.kw", "0.2", {"unit_of_measurement": "kW"})
     hass.states.async_set("sensor.pris", "250", {"unit_of_measurement": "øre/kWh"})

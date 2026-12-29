@@ -62,5 +62,22 @@
         }
       }
     }
-  ]
+  ],
+  "after": {
+    "send": [
+      {
+        "type": "printmate/do",
+        "action": "spool",
+        "data": {
+          "spool": {
+            "name": "Genstartet",
+            "material": "PLA",
+            "net": 1000,
+            "left": 10
+          }
+        }
+      }
+    ],
+    "see": "Genstartet"
+  }
 }
