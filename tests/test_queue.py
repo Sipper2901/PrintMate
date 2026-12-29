@@ -154,6 +154,26 @@ def test_hjaelpere() -> None:
     assert printers.helpers(rows) == {"resume": "button.x_unpause", "hold": "button.x_pause_job"}
 
 
+async def test_stemmen_vaelger_den_rigtige_printer(hass, entry) -> None:  # noqa: F811
+    mate = entry.runtime_data
+    pressed = async_mock_service(hass, "button", "press")
+    for n in ("a", "b"):
+        hass.states.async_set(f"button.hold_{n}", "ok")
+        hass.states.async_set(f"button.go_{n}", "ok")
+        buttons = {"hold": f"button.hold_{n}", "resume": f"button.go_{n}"}
+        mate.book.save_printer({"name": n.upper(), "status": f"sensor.{n}", **buttons})
+    mate.watch()
+    for n in ("a", "b"):
+        hass.states.async_set(f"sensor.{n}", "printing")
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.b", "paused")
+    await hass.async_block_till_done()
+    await mate.spoken("go", {})
+    assert pressed[-1].data["entity_id"] == "button.go_b"
+    await mate.spoken("hold", {})
+    assert pressed[-1].data["entity_id"] == "button.hold_a"
+
+
 async def test_stemmen(hass, entry) -> None:  # noqa: F811
     mate = entry.runtime_data
     hass.config.language = "da"

@@ -2,7 +2,7 @@
 import { dress, lookCss, lookTitle, openLook, wear } from "./look.js";
 import { hubTitle, openHub } from "./hub.js";
 import { averageWatts, price } from "./calc.js";
-import { readFile } from "./slice.js";
+import { estimate, paint, readAny } from "./model.js";
 import { DENSITY, TEXT, say } from "./text.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -104,6 +104,10 @@ td, th { padding: 6px 0; text-align: left; border-bottom: 1px solid var(--line);
 td:last-child, th:last-child { text-align: right; }
 .big { font-size: 1.15rem; }
 input[type=color] { padding: 4px !important; }
+.model { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.model canvas { width: 160px; height: 160px; margin: 0 auto; }
+.model > div { flex: 1 1 200px; min-width: 0; }
+.model p { margin: 0 0 6px; }
 ha-card { padding: 14px; }
 ha-card .row { border: 0; padding: 8px 0; margin: 0; border-radius: 0; }
 `;
@@ -562,7 +566,7 @@ class PrintMatePanel extends Base {
   calcView() {
     const s = this.data.settings;
     const printer = this.data.printers[0];
-    return `<form id="calc"><label class="btn go file" style="margin-top:0">📄 ${this.t("pickFile")}<input type="file"></label><br><small>${this.t("fileHint")}</small><p id="calc-err" role="status" style="overflow-wrap:anywhere"></p>
+    return `<form id="calc"><label class="btn go file" style="margin-top:0">📄 ${this.t("pickFile")}<input type="file"></label><br><small>${this.t("fileHint")}</small><p id="calc-err" role="status" style="overflow-wrap:anywhere"></p><div id="model"></div>
       <label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], printer ? printer.id : "")}</select></label>
       <div class="lines">${this.useLine(printer ? printer.slots.find(Boolean) || "" : "")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
       <div class="two">${this.field("hours", "", 'inputmode="decimal"')}${this.field("count", 1, 'type="number" min="1" max="10000"')}</div>
@@ -581,7 +585,13 @@ class PrintMatePanel extends Base {
 
   wireCalc() {
     const form = this.main.querySelector("#calc");
-    form.addEventListener("input", () => this.calculate());
+    form.addEventListener("input", (e) => {
+      const { name } = e.target;
+      const first = form.querySelector(".lines select");
+      if (this.model && (["infill", "scale"].includes(name) || e.target === first)) this.weighModel();
+      if (this.model && e.target === first) this.paintModel();
+      this.calculate();
+    });
     form.querySelector("input[type=file]").addEventListener("change", async (e) => {
       const place = form.querySelector("#calc-err");
       const input = e.target;
@@ -590,13 +600,15 @@ class PrintMatePanel extends Base {
       place.classList.remove("bad-text");
       place.textContent = say(this.lang, "reading");
       try {
-        const found = await readFile(file);
+        const found = await readAny(file);
         place.textContent = "";
-        if (form.isConnected) this.fill(found);
+        if (form.isConnected) found.model ? this.showModel(found) : this.fill(found);
       } catch (err) {
         const key = `f_${err.message}`;
         place.textContent = say(this.lang, TEXT[key] ? key : "f_format");
         place.classList.add("bad-text");
+        this.model = null;
+        form.querySelector("#model").innerHTML = "";
       }
       input.value = "";
     });
@@ -608,13 +620,54 @@ class PrintMatePanel extends Base {
       form.querySelector("#keep").hidden = hidden;
     });
     this.sliced = null;
+    this.model = null;
     this.calculate();
+  }
+
+  /** En model, der ikke er slicet: billede, mål og et skøn. Skønnet kan ikke huskes, for det passer ikke til printerens fil. */
+  showModel({ name, model }) {
+    const form = this.main.querySelector("#calc");
+    this.sliced = null;
+    this.model = model;
+    form.querySelector("#calc-err").textContent = name;
+    form.querySelector("#keep").hidden = true;
+    const first = form.querySelector(".lines select");
+    const p = this.data.printers.find((x) => x.id === form.elements.printer.value);
+    form.querySelector(".lines").innerHTML = this.useLine((first && first.value) || (p && p.slots.find(Boolean)) || "");
+    form.elements.hours.value = "";
+    form.querySelector("#model").innerHTML = `<div class="card model"><canvas width="320" height="320" role="img" aria-label="${this.t("modelPicture")}"></canvas><div><p id="model-facts"></p>
+      ${model.open ? `<p class="warn">⚠️ ${this.t("modelOpen")}</p>` : ""}<div class="two">${this.field("scale", 100, 'inputmode="decimal"')}${this.field("infill", 15, 'inputmode="decimal"')}</div><small>${this.t("modelHint")}</small></div></div>`;
+    this.paintModel();
+    this.weighModel();
+    this.calculate();
+  }
+
+  paintModel() {
+    const canvas = this.main.querySelector("#model canvas");
+    const s = this.spool(this.main.querySelector("#calc .lines select")?.value);
+    const picture = new ImageData(paint(this.model.meshes, canvas.width, s ? s.color : undefined), canvas.width);
+    canvas.getContext("2d").putImageData(picture, 0, 0);
+  }
+
+  /** Regn skønnet ud, og sæt det ind som gram på den første linje. */
+  weighModel() {
+    const form = this.main.querySelector("#calc");
+    const { size, volume, count } = this.model;
+    const scale = Math.max(0, toNumber(form.elements.scale.value) || 0);
+    const line = form.querySelector(".lines .line");
+    const s = line && this.spool(line.querySelector("select").value);
+    const grams = estimate(this.model, { scale, infill: toNumber(form.elements.infill.value) || 0, density: s ? s.density : undefined });
+    const mm = size.map((n) => this.num((n * scale) / 100, 1)).join(" × ");
+    form.querySelector("#model-facts").innerHTML = `<b>${this.t(count > 1 ? "modelBiggest" : "modelSize", { size: mm })}</b><br>${count > 1 ? `${this.t("modelCount", { n: count })}<br>` : ""}${this.t("modelVolume", { n: this.num((volume * (scale / 100) ** 3) / 1000, 1) })}<br>${this.t("modelGrams", { grams: this.g(grams) })}`;
+    if (line) line.querySelector("input").value = this.plain(grams, 1);
   }
 
   /** Sæt en fils tal ind. Plads 1 i sliceren er den første rulle i printeren. */
   fill(found) {
     const form = this.main.querySelector("#calc");
     const p = this.data.printers.find((x) => x.id === form.elements.printer.value);
+    this.model = null;
+    form.querySelector("#model").innerHTML = "";
     const used = found.grams.map((g, i) => [i, g]).filter(([, g]) => g > 0);
     const slots = p ? p.slots : [];
     const only = used.length === 1 && slots.filter(Boolean).length === 1 ? slots.find(Boolean) : "";

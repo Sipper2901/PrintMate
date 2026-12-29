@@ -20,6 +20,7 @@
 - 💰 **Pris på hvert print:** filament, strøm og slid på printeren. Mislykkede prints tæller som spild.
 - 🏷️ **Salgspris.** Læg løn, spild, avance og moms til, også pr. stk.
 - 📄 **Læs filen fra sliceren.** Vælg en gcode, bgcode eller 3mf, så kommer gram og tid selv. Husk filen, så bliver filamentet trukket fra, når den er printet.
+- 🧊 **Se en 3D-model, før du slicer.** Vælg en STL eller 3MF under **Pris**, og få et billede, mål og et groft skøn over filament og pris.
 - 🎨 **Flere farver.** Op til 32 pladser, fx en AMS eller en Prusa XL med fem hoveder.
 - 🔔 **Besked på telefonen**, når et print er færdigt, med pris og tid.
 - 💾 **Eksport og import** af det hele som én fil.
@@ -82,6 +83,7 @@ Hændelsen `printmate_print_done` sendes, når et print er færdigt. Der er ogs�
 - **Farver og hoveder:** Den første farve i sliceren hører til plads 1, den næste til plads 2 osv. Vælger du en anden rulle under **Pris**, før du husker filen, bruges dens plads.
 - **Uden strømmåler** bruges det antal watt, du selv skriver.
 - **Salgsprisen er et regnestykke** og ikke rådgivning. Er du ikke momsregistreret, så skriv 0 i moms.
-- Filer fra sliceren bliver læst på din skærm og ikke sendt nogen steder.
+- **Skønnet for en 3D-model** regner med 0,9 mm væg, bund og top og det fyld, du skriver. Støtte er ikke med, og timerne skriver du selv. Slice modellen for at få de rigtige tal.
+- Filer bliver læst på din skærm og ikke sendt nogen steder.
 - Kun administratorer kan ændre printere og indstillinger. Alle kan rette ruller og prints.
 - Alt bliver i dit hjem. PrintMate bruger ingen sky og ingen konto.

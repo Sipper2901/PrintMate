@@ -28,7 +28,7 @@ test("materialer er de samme som i Python", () => {
 });
 test("fejlkoder har en tekst", () => {
   for (const file of ["book.py", "__init__.py", "coordinator.py"]) for (const [, key] of read(file).matchAll(/BookError\("(\w+)"\)/g)) assert.ok(TEXT[`e_${key}`], key);
-  for (const [, key] of read("frontend/slice.js").matchAll(/new Error\("(\w+)"\)/g)) assert.ok(TEXT[`f_${key}`], key);
+  for (const file of ["slice.js", "model.js"]) for (const [, key] of read(`frontend/${file}`).matchAll(/new Error\("(\w+)"\)/g)) assert.ok(TEXT[`f_${key}`], key);
 });
 test("pris", () => {
   const c = price({ use: [{ grams: 100, rate: 0.2 }], hours: 5, watts: 200, kwh: 2, wear: 1, count: 3 }, { waste: 10, labour: 200, minutes: 6, profit: 50, vat: 25 });
