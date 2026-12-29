@@ -181,6 +181,13 @@ def test_slettet_rulle_beholder_prisen() -> None:
     )
     book.remove_spool(a)
     assert book.printers[key]["slots"] == [""] and total(row) == 2
+    # Også når man bagefter retter noget andet på printet
+    was = dict(row["use"][0])
+    fix = {"id": row["id"], "name": "Vase", "use": [{"spool": a, "grams": "10"}]}
+    book.fix_print(fix)
+    assert row["use"] == [was] and row["name"] == "Vase" and total(row) == 2
+    book.fix_print({**fix, "use": [{"spool": a, "grams": 5}]})
+    assert total(row) == 1
     book.remove_print(row["id"], True)
 
 
