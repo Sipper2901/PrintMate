@@ -20,6 +20,7 @@
 - 💰 **The cost of every print:** filament, power and wear on the printer. Failed prints count as waste.
 - 🏷️ **Selling price.** Add labour, waste, profit and VAT, also per item.
 - 📄 **Read the file from the slicer.** Choose a gcode, bgcode or 3mf, and grams and time fill in by themselves. Remember the file, and the filament is deducted once it is printed.
+- 🧊 **See a 3D model before slicing.** Choose an STL or 3MF under **Price** and get a picture, dimensions and a rough estimate of filament and cost.
 - 🎨 **Several colours.** Up to 32 slots, such as an AMS or a Prusa XL with five heads.
 - 🔔 **A message on your phone** when a print is done, with cost and time.
 - 💾 **Export and import** of everything as one file.
@@ -82,6 +83,7 @@ The event `printmate_print_done` is sent when a print is done. There are also se
 - **Colours and heads:** The first colour in the slicer belongs to slot 1, the next to slot 2 and so on. If you choose another spool under **Price** before remembering the file, its slot is used.
 - **Without a power meter** the number of watts you enter is used.
 - **The selling price is a calculation**, not advice. If you aren't VAT registered, enter 0 for VAT.
-- Files from the slicer are read on your screen and not sent anywhere.
+- **The estimate for a 3D model** assumes 0.9 mm walls, bottom and top and the infill you enter. Supports are not included, and you enter the hours yourself. Slice the model to get the real numbers.
+- Files are read on your screen and not sent anywhere.
 - Only administrators can change printers and settings. Everyone can edit spools and prints.
 - Everything stays in your home. PrintMate uses no cloud and no account.

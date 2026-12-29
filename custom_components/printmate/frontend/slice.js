@@ -67,27 +67,36 @@ export async function readBgcode(file) {
   return parse(text);
 }
 
-/** Bambus .3mf er en zip med tallene i Metadata/slice_info.config. */
-export async function read3mf(file) {
+/** Indholdet af en zip: sti til størrelse og en funktion, der læser filen. Kun det, man beder om, bliver pakket ud. */
+export async function unzip(file) {
   const tail = new DataView(await file.slice(Math.max(0, file.size - 70000)).arrayBuffer());
   let end = tail.byteLength - 22;
   while (end >= 0 && tail.getUint32(end, true) !== 0x06054b50) end--;
   if (end < 0) throw new Error("format");
   const [size, from] = [tail.getUint32(end + 12, true), tail.getUint32(end + 16, true)];
   const dir = new DataView(await file.slice(from, from + size).arrayBuffer());
+  const found = new Map();
   for (let at = 0; at + 46 <= dir.byteLength && dir.getUint32(at, true) === 0x02014b50;) {
-    const [method, length] = [dir.getUint16(at + 10, true), dir.getUint32(at + 20, true)];
+    const [method, length, full] = [dir.getUint16(at + 10, true), dir.getUint32(at + 20, true), dir.getUint32(at + 24, true)];
     const [name, extra, note, local] = [dir.getUint16(at + 28, true), dir.getUint16(at + 30, true), dir.getUint16(at + 32, true), dir.getUint32(at + 42, true)];
     const path = new TextDecoder().decode(new Uint8Array(dir.buffer, at + 46, name));
-    if (path === "Metadata/slice_info.config" && length < 5e6) {
+    const read = async () => {
       const head = new DataView(await file.slice(local, local + 30).arrayBuffer());
       const data = local + 30 + head.getUint16(26, true) + head.getUint16(28, true);
       const raw = new Uint8Array(await file.slice(data, data + length).arrayBuffer());
-      return parseBambu(new TextDecoder().decode(method === 8 ? await inflate(raw, "deflate-raw") : raw));
-    }
+      return method === 8 ? inflate(raw, "deflate-raw") : raw;
+    };
+    found.set(path, { size: Math.max(length, full), read });
     at += 46 + name + extra + note;
   }
-  throw new Error("unsliced");
+  return found;
+}
+
+/** Bambus .3mf er en zip med tallene i Metadata/slice_info.config. */
+export async function read3mf(file) {
+  const info = (await unzip(file)).get("Metadata/slice_info.config");
+  if (!info || info.size > 5e6) throw new Error("unsliced");
+  return parseBambu(new TextDecoder().decode(await info.read()));
 }
 
 /** Den første plade i slice_info.config */
