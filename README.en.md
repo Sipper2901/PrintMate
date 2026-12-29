@@ -79,6 +79,7 @@ The event `printmate_print_done` is sent when a print is done. There are also se
 
 ## Good to know
 
+- **Diagnostics:** if something is wrong, open *Settings → Devices & services → PrintMate → ⋮ → Download diagnostics*. The file shows how the app is set up, but no names, addresses, notes or codes.
 - **An interrupted print** is worked out from how many percent it reached. That is an estimate, so correct it if it matters.
 - **Colours and heads:** The first colour in the slicer belongs to slot 1, the next to slot 2 and so on. If you choose another spool under **Price** before remembering the file, its slot is used.
 - **Without a power meter** the number of watts you enter is used.
