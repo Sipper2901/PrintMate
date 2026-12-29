@@ -6,6 +6,7 @@ import logging
 import math
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -18,9 +19,9 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import hub, mates, post, printers
+from . import copies, hub, mates, post, printers, problems
 from .book import ENTITIES, HELPERS, Book, BookError, clean_name, total
-from .const import DOMAIN, EVENT_DONE, PANEL_URL, SIGNAL, STORAGE_KEY, STORAGE_VERSION
+from .const import BACKUP, DOMAIN, EVENT_DONE, PANEL_URL, SIGNAL, STORAGE_KEY, STORAGE_VERSION
 from .speak import Speak, listed
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ HOLD, GO = "PRINTMATE_HOLD_", "PRINTMATE_GO_"  # knapperne på beskeden
 AHEAD = timedelta(hours=24)  # så længe må et print i køen vente på billig strøm
 TRAY = re.compile(r"^AMS (\d+) Tray (\d+)$")
 SAY = {
+    "backup": ("{spools} ruller og {prints} print", "{spools} spools and {prints} prints"),
     "done": ("{name} er færdig", "{name} is done"),
     "failed": ("{name} blev afbrudt", "{name} was interrupted"),
     "print": ("Printet", "The print"),
@@ -139,6 +141,18 @@ class PrintMate:
         self.entry.async_on_unload(pressed)
         self.speak.listen()
         self.entry.async_on_unload(self.speak.stop)
+        problems.Problems(self.hass, self.entry, self.problems)
+
+    def problems(self) -> problems.Found:
+        """Det, der er galt lige nu, til Reparationer."""
+        settings = self.book.settings
+        out = problems.phones(self.hass, settings["phones"])
+        if settings["price"] and self.book.price_now is None:
+            out["price"] = (problems.DAY, {"entity": settings["price"]})
+        for printer in self.book.printers.values():
+            for name in (*ENTITIES, *HELPERS):
+                out |= problems.entity(self.hass, "thing", printer["name"], printer[name] or "")
+        return out
 
     @property
     def now(self) -> datetime:
@@ -191,6 +205,9 @@ class PrintMate:
                 counts=self.counts,
                 setup=self.setup,
                 use_setup=self.use_setup,
+                backup=self.save_backup,
+                look_backup=self.look_backup,
+                use_backup=self.use_backup,
             )
         )
         self.buy()
@@ -417,16 +434,17 @@ class PrintMate:
             return
         self._planning, self._again = True, False
         try:
+            book = self.book  # en backup kan skifte den ud imens
             free, used = self._free(), {}
-            for printer in self.book.printers.values():
-                for spool, grams in self.book.job_use(printer, (printer["run"] or {}).get("name")):
+            for printer in book.printers.values():
+                for spool, grams in book.job_use(printer, (printer["run"] or {}).get("name")):
                     used[spool] = used.get(spool, 0) + grams
-            for row in list(self.book.queue):
+            for row in list(book.queue):
                 if not row["told"] or row["printer"] not in free:  # printeren kan være slettet
-                    printer, spool, why = self.book.pick(row, free, used)
+                    printer, spool, why = book.pick(row, free, used)
                     at = free.get(printer)
                     if at and not why:
-                        kwh = row["hours"] * self.book.watts(printer) / 1000
+                        kwh = row["hours"] * book.watts(printer) / 1000
                         need = {"hours": max(row["hours"], 0.1), "kwh": max(kwh, 0.01)}
                         until = at + timedelta(hours=row["hours"]) + AHEAD
                         need.update(after=at, before=until)
@@ -750,6 +768,26 @@ class PrintMate:
 
     # --- backup ----------------------------------------------------------------------------
 
+    async def save_backup(self) -> Path:
+        """Til den samlede backup af alle Mate-apps."""
+        return await copies.save(self.hass, DOMAIN, BACKUP, self.book.dump())
+
+    async def _open_backup(self, path: Path) -> Book:
+        data = await copies.load(self.hass, path, DOMAIN, BACKUP)
+        try:
+            return Book.restore(data)
+        except BookError as err:
+            raise copies.CopyError(str(err)) from err
+
+    async def look_backup(self, path: Path) -> str:
+        book = await self._open_backup(path)
+        return self.say("backup", spools=len(book.spools), prints=len(book.prints))
+
+    async def use_backup(self, path: Path) -> bool:
+        self.seen = await self._open_backup(path)
+        await self.use_import(True)
+        return True
+
     async def use_import(self, replace: bool) -> None:
         """Hent den backup, der lige er set."""
         if self.seen is None:
@@ -759,6 +797,7 @@ class PrintMate:
         else:
             self.book.add_missing(self.seen)
         self.seen = None
+        await self.plan()
         await self.changed()
 
     # --- beskeder --------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 """PrintMate i Home Assistant."""
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -146,3 +147,30 @@ async def test_elpris_i_cents(hass, entry) -> None:
         hass.states.async_set("sensor.pris", "250", {"unit_of_measurement": unit})
         mate._read_price()
         assert mate.book.price_now == 2.5
+
+
+async def test_med_i_den_samlede_backup(hass, entry, tmp_path) -> None:
+    """Gennem ✨-menuen: lav filen, ødelæg alt, og hent det ind igen."""
+    hass.config.language = "da"
+    mate, menu = entry.runtime_data, hass.data["mates_hub"]
+    mate.book.save_spool({"name": "Rød"})
+    mate.book.enqueue({"name": "Vase", "grams": 40, "hours": 2, "color": "#ff0000"})
+    await mate.plan()
+    before = json.loads(json.dumps(mate.book.dump()))
+    assert (await menu.backup())["apps"] == ["PrintMate"]
+    mate.book.spools, mate.book.queue = {}, []
+    seen = await menu.look(menu.made[0])
+    assert seen["apps"][0]["state"] == "ok" and "1 ruller" in seen["apps"][0]["text"]
+    assert len(await menu.restore(["printmate"], True)) == 2
+    assert json.loads(json.dumps(mate.book.dump())) == before
+
+
+async def test_det_der_er_galt_staar_under_reparationer(hass, entry) -> None:
+    mate = entry.runtime_data
+    assert mate.problems() == {}
+    key = mate.book.save_printer({"name": "P1S", "status": "sensor.p1s", "camera": "camera.p1s"})
+    hass.states.async_set("camera.p1s", "idle")
+    mate.book.settings.update(phones=["mobile_app_væk"], price="sensor.pris")
+    mate._read_price()
+    assert set(mate.problems()) == {"phone:mobile_app_væk", "price", "thing:sensor.p1s"}
+    assert mate.book.printers[key]["name"] in str(mate.problems())

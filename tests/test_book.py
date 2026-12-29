@@ -1,5 +1,6 @@
 """Filament og prints uden Home Assistant."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -252,3 +253,26 @@ def test_en_genstart_slutter_ikke_et_print() -> None:
     assert book.follow(key, {"state": None}, now) is None
     done = book.follow(key, {"state": None}, now + timedelta(minutes=31))
     assert done["end"] == NOW.isoformat()
+
+
+def test_printkoeen_kommer_med_i_en_backup() -> None:
+    book = Book()
+    ids = [book.enqueue({"name": f"Vase {i}", "grams": 40, "hours": 2}) for i in range(3)]
+    book.queue[1].update(
+        many=True, printer="0123456789ab", at="2026-12-29T10:00:00+00:00", told=True
+    )
+    new = Book.restore(json.loads(json.dumps(book.dump())))
+    assert [r["id"] for r in new.queue] == ids and new.queue[1]["many"]
+    assert not new.queue[1]["told"] and new.queue[1]["at"] is None  # planen regnes ud igen
+    new.unqueue(ids[0])
+    new.add_missing(book)
+    assert sorted(r["id"] for r in new.queue) == sorted(ids)
+    tiny = Book()
+    tiny.enqueue({"name": "Prik", "grams": 0.01, "hours": 0.001})
+    assert Book.restore(tiny.dump()).queue == tiny.queue
+    tiny.queue[0].update(grams=0.0, hours=0.0)  # sådan blev den gemt før
+    assert Book.restore(tiny.dump()).queue[0]["grams"] == 0.1
+    for bad in ({"id": "../x"}, {"grams": -1}, {"name": ""}):
+        data = book.dump() | {"queue": [book.queue[0] | bad]}
+        with pytest.raises(BookError):
+            Book.restore(data)
