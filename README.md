@@ -79,6 +79,7 @@ Hændelsen `printmate_print_done` sendes, når et print er færdigt. Der er ogs�
 
 ## Godt at vide
 
+- **Fejlrapport:** driller noget, så åbn *Indstillinger → Enheder & tjenester → PrintMate → ⋮ → Download diagnostik*. Filen viser, hvordan appen er sat op, men ingen navne, adresser, noter eller koder.
 - **Et afbrudt print** regnes ud fra, hvor langt det nåede i procent. Det er et skøn, så ret det, hvis det betyder noget.
 - **Farver og hoveder:** Den første farve i sliceren hører til plads 1, den næste til plads 2 osv. Vælger du en anden rulle under **Pris**, før du husker filen, bruges dens plads.
 - **Uden strømmåler** bruges det antal watt, du selv skriver.
