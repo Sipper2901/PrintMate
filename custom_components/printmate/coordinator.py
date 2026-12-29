@@ -322,7 +322,10 @@ class PrintMate:
             return self.say("v_queue", name=row["name"], time=when)
         if not running:
             return self.say("v_idle")
-        for key, printer in running.items():
+        # Med flere printere: helst den, der kan sættes på pause eller fortsætte lige nu
+        fits = {"hold": "printing", "go": "paused"}[what]
+        rows = sorted(running.items(), key=lambda row: row[1]["run"]["state"] != fits)
+        for key, printer in rows:
             if printer[{"hold": "hold", "go": "resume"}[what]]:
                 await self.steer(key, what)
                 word = "v_held" if what == "hold" else "v_went"
