@@ -532,9 +532,13 @@ class PrintMatePanel extends Base {
   }
 
   /** En linje med en rulle og gram. Bruges til prints og i beregneren. */
-  useLine(spool = "", grams = "") {
+  useLine(spool = "", grams = "", name = "") {
     const rows = this.data.spools.map((s) => [s.id, `${s.name} (${s.material}, ${this.num(s.left, 0)} g)`]);
-    if (spool && !rows.some(([id]) => id === spool)) spool = "";
+    if (spool && !rows.some(([id]) => id === spool)) {
+      // Rullen er slettet, men et gammelt print husker den
+      if (name) rows.push([spool, name]);
+      else spool = "";
+    }
     return `<div class="line"><label>${this.t("spool")}<select name="spool">${this.options([["", say(this.lang, "noSpool")], ...rows], spool)}</select></label><label>${this.t("grams")}<input name="grams" inputmode="decimal" value="${esc(grams)}"></label><button class="x" type="button" data-act="drop-line" aria-label="${this.t("remove")}">✕</button></div>`;
   }
 
@@ -554,7 +558,7 @@ class PrintMatePanel extends Base {
       ${this.field("name", p.name, 'maxlength="200"')}
       ${isNew ? `<label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], first)}</select></label><div class="two">${this.field("started", local(Date.now()), 'type="datetime-local" required')}${this.field("hours", "", 'inputmode="decimal"')}</div>` : ""}
       <label>${this.t("outcome")}<select name="outcome">${this.options([["done", say(this.lang, "done")], ["failed", say(this.lang, "failed")]], p.outcome || "done")}</select></label>
-      <h3>${this.t("usedFilament")}</h3><div class="lines">${use.map((u) => this.useLine(u.spool, u.grams)).join("")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
+      <h3>${this.t("usedFilament")}</h3><div class="lines">${use.map((u) => this.useLine(u.spool, u.grams, u.name)).join("")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div>
       ${isNew ? "" : `<div class="acts"><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}" data-back="1">${this.t("removeBack")}</button><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}">${this.t("removeKeep")}</button></div>`}</form>`);
     if (isNew) {

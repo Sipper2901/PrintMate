@@ -516,15 +516,22 @@ class Book:
             "hours": round(max(0.0, total["hours"] + sign * time), 2),
         }
 
-    def _uses(self, raw: Any) -> list[dict[str, Any]]:
+    def _uses(self, raw: Any, old: Any = ()) -> list[dict[str, Any]]:
+        """old er det, der stod før, så en slettet rulle beholder sit navn og sin pris."""
+        gone = {u["spool"]: u for u in old if u["spool"] not in self.spools and u["grams"]}
         if not isinstance(raw, list) or len(raw) > MAX_SLOTS:
             raise BookError("invalid")
         out = []
         for line in raw:
             key, amount = str(line.get("spool") or ""), _number(line.get("grams"), 0, 100_000)
-            if key and key not in self.spools:
+            if key and key not in self.spools and key not in gone:
                 raise BookError("gone")
             if not amount:
+                continue
+            if key in gone:
+                was = gone[key]
+                cost = round(was["cost"] * amount / was["grams"], 4)
+                out.append({**was, "grams": round(amount, 2), "cost": cost})
                 continue
             spool = self.spools.get(key)
             out.append(
@@ -553,7 +560,7 @@ class Book:
     def fix_print(self, raw: Mapping[str, Any]) -> None:
         """Ret et print. Rullerne får det gamle tilbage og bliver trukket det nye."""
         row = self.find_print(str(raw.get("id")))
-        use = self._uses(raw.get("use") or [])
+        use = self._uses(raw.get("use") or [], row["use"])
         name = _text(raw.get("name"), 200)
         self._take(row["use"], -1)
         self._take(use, 1)
