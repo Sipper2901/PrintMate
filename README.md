@@ -12,6 +12,7 @@
 
 - 🖨️ **Alle 3D-printere.** Med integration, kun med en strømmåler eller helt uden forbindelse.
 - 🧵 **Styr på filamentet.** Se, hvad der er tilbage på hver rulle, og hvor den sidder. Du kan også veje dig frem.
+- 💨 **Tørring af filament.** PrintMate ved, hvor længe hver slags kan ligge åben, og siger til, når en rulle bør tørres, med temperatur og timer. Tryk *Tørret*, når det er gjort.
 - ⚠️ **Besked før det går galt.** Få at vide, når en rulle snart er tom, eller når der mangler filament til det print, der kører.
 - 📋 **Printkø.** Læg prints i kø, så finder PrintMate en rulle, der rækker, en ledig printer og det billigste tidspunkt med [WattMate](https://github.com/Sipper2901/WattMate). Du får besked, når det er tid. Du starter selv printet.
 - 📷 **Kamera og pause.** Se printet på kortet og i beskeden, og sæt det på pause derfra, når printerens integration har kamera og knapper.
@@ -49,8 +50,12 @@ Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine
 - 🎉 **Gæster** og 🧳 **Vi rejser.** Ét tryk gør alle apps klar til gæsterne eller sætter hjemmet på pause, til I er hjemme igen.
 - 💰 **Sparet.** Hvad apps'ene har sparet dig for denne måned og i år. Skøn er markeret.
 - 🔔 **Beskeder.** Ro om natten, vent til jeg er hjemme, og flere beskeder samlet til én. Røg, vand, ure og andet, der haster, kommer altid igennem.
+- 🔎 **Søg i det hele.** Skriv fx *boremaskine*, så leder den i alle dine Mate-apps på én gang.
+- 📅 **Ugens overblik.** Affald, opgaver, aftensmad, fødselsdage og garanti de næste syv dage. Vælg en telefon, så kommer det også som én besked om ugen.
+- ↩️ **Fortryd.** Når du sletter noget, er der en knap til at lægge det tilbage lige bagefter.
 - 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
 - 💾 **Backup af alle apps.** Ét tryk giver én fil med det hele fra alle dine Mate-apps, også fotos, kvitteringer og 3D-modeller. Når du henter den ind igen, ser du først, hvad der er i den, og vælger, hvilke apps den skal bruges til. Adgangskoder og nøgler er ikke med. Gem filen et sted, hvor kun du kan komme til den.
+- 🗓️ **Backup af sig selv.** Slå det til, så bliver der gemt en backup hver uge i mappen `mates_backup` ved siden af din opsætning, og de fire nyeste bliver gemt. Tryk *Prøv*, så ser du, om den kan bruges, uden at noget bliver ændret. Tag en kopi ned på din computer en gang imellem, for mappen ligger på den samme disk.
 
 Går noget galt i længere tid, fx fordi en valgt telefon ikke findes mere, eller en printers enhed er slettet, står det under **Indstillinger → Reparationer** i Home Assistant. Det forsvinder af sig selv, når det er i orden igen.
 

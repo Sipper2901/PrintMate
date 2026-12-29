@@ -7,7 +7,7 @@ import re
 import uuid
 from collections.abc import Mapping
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 MAX_SPOOLS, MAX_PRINTERS, MAX_PRINTS, MAX_FILES, MAX_SLOTS = 1000, 50, 2000, 300, 32
@@ -20,9 +20,15 @@ DENSITY = {
 }  # fmt: skip
 ENTITIES = ("status", "progress", "file", "usage")
 HELPERS = ("camera", "hold", "resume")  # kamera, og knapperne til pause og fortsæt
+# Hvor længe filament kan ligge åbent, og hvordan det tørres: (dage, grader, timer). PP suger
+# ikke fugt, og resin tørres ikke
+DRY = {
+    "PLA": (180, 45, 6), "PETG": (30, 65, 6), "ABS": (60, 80, 4), "ASA": (60, 80, 4),
+    "TPU": (7, 50, 6), "PC": (7, 80, 8), "PA": (2, 80, 12), "PVA": (2, 45, 8), "HIPS": (60, 65, 6),
+}  # fmt: skip
 SETTINGS: dict[str, Any] = {
     "price": "", "kwh": 2.5, "phones": [], "labour": 0.0, "minutes": 0.0, "profit": 50.0,
-    "waste": 5.0, "vat": 25.0, "auto_shop": True, "voice": True,
+    "waste": 5.0, "vat": 25.0, "auto_shop": True, "voice": True, "dry": True,
 }  # fmt: skip
 MAX_WAIT = 20  # planlagte starter
 MAX_QUEUE = 50
@@ -65,6 +71,18 @@ def _time(value: Any) -> datetime:
     return when
 
 
+def _date(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    try:
+        day = date.fromisoformat(str(value))
+    except ValueError as err:
+        raise BookError("date") from err
+    if not 2000 <= day.year <= 2200:
+        raise BookError("date")
+    return day.isoformat()
+
+
 def clean_name(name: Any) -> str:
     """Filens navn uden mappe og endelse, så printerens navn passer til slicerens."""
     text = str(name or "").replace("\\", "/").rsplit("/", 1)[-1].casefold().strip()
@@ -96,6 +114,9 @@ class Book:
         self.price_now: float | None = None  # elprisen, når den kommer fra en sensor
         for spool in self.spools.values():
             spool.setdefault("shopped", False)
+            for name in ("opened", "dried", "dry"):
+                spool.setdefault(name, None)
+            spool.setdefault("dry_told", False)
         for key, printer in self.printers.items():
             for name in HELPERS:
                 printer.setdefault(name, None)  # None = der er ikke ledt efter den endnu
@@ -155,7 +176,13 @@ class Book:
             "note": str(raw.get("note") or "").strip()[:500],
             "told": bool(old.get("told")),
             "shopped": bool(old.get("shopped")),
+            "opened": _date(raw.get("opened", old.get("opened"))),
+            "dried": _date(raw.get("dried", old.get("dried"))),
+            # Dage mellem to tørringer. None = det, der passer til materialet, 0 = aldrig
+            "dry": _number(raw.get("dry", old.get("dry")), 0, 3650),
         }
+        same = all(row[k] == old.get(k) for k in ("opened", "dried", "dry", "material"))
+        row["dry_told"] = bool(old.get("dry_told")) and same
         if row["low"] is None:
             row["low"] = 100.0
         if row["left"] > row["low"]:
@@ -163,6 +190,35 @@ class Book:
         key = key or new_id()
         self.spools[key] = row
         return key
+
+    # --- tørring ---------------------------------------------------------------------------
+
+    def dry_day(self, key: str) -> date | None:
+        """Dagen, rullen skal tørres. None = aldrig, eller den er ikke åbnet."""
+        spool = self.spools[key]
+        days = [d for d in (spool["opened"], spool["dried"]) if d]
+        every = DRY.get(spool["material"], (0,))[0] if spool["dry"] is None else spool["dry"]
+        if not days or not every or spool["left"] <= 0:
+            return None
+        return date.fromisoformat(max(days)) + timedelta(days=int(every))
+
+    def damp(self, today: date) -> list[str]:
+        """Åbn dem, der sidder i en printer, og find dem, der skal tørres. De huskes som sagt."""
+        for printer in self.printers.values():
+            for slot in printer["slots"]:
+                if slot in self.spools and not self.spools[slot]["opened"]:
+                    self.spools[slot]["opened"] = today.isoformat()
+        found = []
+        for key, spool in self.spools.items():
+            if not spool["dry_told"] and (day := self.dry_day(key)) and day <= today:
+                spool["dry_told"] = True
+                found.append(key)
+        return found
+
+    def dried(self, key: str, today: date) -> None:
+        spool = self.spool(key)
+        spool.update(dried=today.isoformat(), dry_told=False)
+        spool["opened"] = spool["opened"] or today.isoformat()
 
     def remove_spool(self, key: str) -> None:
         """Prints beholder deres pris og navnet på filamentet."""
@@ -729,7 +785,7 @@ class Book:
         for name, top in {**tops, "vat": 100}.items():
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
-        for name in ("auto_shop", "voice"):
+        for name in ("auto_shop", "voice", "dry"):
             if name in raw:
                 new[name] = raw[name] is True
         self.settings = new
@@ -744,7 +800,8 @@ class Book:
                 if not ROW_ID.match(key) or not math.isfinite(left):
                     raise BookError("backup")
                 new = book.save_spool({**spool, "id": "", "left": max(left, 0)})
-                book.spools[key] = {**book.spools.pop(new), "told": bool(spool["told"])}
+                book.spools[key] = {**book.spools.pop(new), "told": bool(spool["told"]),
+                                    "dry_told": bool(spool["dry_told"])}  # fmt: skip
             for key, printer in raw.printers.items():
                 if not ROW_ID.match(key):
                     raise BookError("backup")
@@ -822,7 +879,9 @@ class Book:
             )
         spools = [
             {
-                **{k: v for k, v in s.items() if k != "told"},
+                **{k: v for k, v in s.items() if k not in ("told", "dry_told")},
+                "dry_day": day.isoformat() if (day := self.dry_day(k)) else None,
+                "how": DRY.get(s["material"], (0, 0, 0))[1:],
                 "id": k,
                 "left": max(s["left"], 0),
             }

@@ -1,6 +1,6 @@
 // PrintMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
-import { dress, lookCss, lookTitle, openLook, wear } from "./look.js";
-import { hubTitle, openHub } from "./hub.js";
+import { dress, follow, lookCss, lookTitle, openLook, wear } from "./look.js";
+import { hubTitle, offerUndo, openHub } from "./hub.js";
 import { averageWatts, price } from "./calc.js";
 import { estimate, paint, readAny } from "./model.js";
 import { DENSITY, TEXT, say } from "./text.js";
@@ -174,11 +174,11 @@ class Base extends HTMLElement {
       this.link = this._hass.connection;
       this.link.addEventListener("ready", this.reopen);
     }
-    const stop = (this.stop = this.link.subscribeMessage((data) => {
+    const stop = (this.stop = follow(this.link, (data) => {
       this.data = data;
       this.draw();
       if (this.view) this.view();
-    }, { type: "printmate/subscribe" }, { resubscribe: false }));
+    }, { type: "printmate/subscribe" }));
     stop.catch(() => {
       if (this.stop !== stop) return; // en nyere er i gang
       // Home Assistant er måske ved at starte
@@ -249,7 +249,9 @@ class Base extends HTMLElement {
 
   async do(action, data = {}) {
     try {
-      return (await this._hass.connection.sendMessagePromise({ type: "printmate/do", action, data })) || {};
+      const answer = (await this._hass.connection.sendMessagePromise({ type: "printmate/do", action, data })) || {};
+      if (answer.undo) offerUndo(this._hass, "printmate", answer.undo);
+      return answer;
     } catch (err) {
       const text = this.problem(err);
       const place = this.dialog.open && this.dialog.querySelector(".err");
@@ -285,6 +287,14 @@ class Base extends HTMLElement {
 
   spool(id) {
     return this.data.spools.find((s) => s.id === id);
+  }
+
+  /** Ruller, der har ligget åbent for længe. */
+  damp(spools) {
+    if (!this.data.settings.dry) return [];
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    return spools.filter((s) => s.dry_day && s.dry_day <= today);
   }
 
   dot(spool) {
@@ -392,11 +402,13 @@ class PrintMatePanel extends Base {
     if (!printers.length && !spools.length) return `<div class="empty"><div class="ico">🧵</div><p>${this.t("empty")}</p><div class="acts" style="justify-content:center">${add}${addSpool}</div></div>`;
     const missing = prints.filter((p) => !p.use.length).slice(0, 5);
     const low = spools.filter((s) => s.left <= s.low);
+    const damp = this.damp(spools);
     const { waiting } = this.data;
     return `${printers.map((p) => this.printerCard(p)).join("")}
       ${waiting.length ? `<h2>${this.t("waitTitle")}</h2>${waiting.map((w) => `<div class="row"><span class="ico" aria-hidden="true">⚡</span><div class="t"><b>${esc(w.name || say(this.lang, "unnamed"))}</b><small>${esc(this.time(w.at))}</small></div><button class="btn" data-act="stop_wait" data-id="${esc(w.id)}">${this.t("cancel")}</button></div>`).join("")}` : ""}
       ${this.queueView()}
       ${missing.length ? `<h2>${this.t("missing")}</h2><p class="sub">${this.t("missingHint")}</p>${missing.map((p) => `<div class="row"><div class="t"><b>${esc(p.name || say(this.lang, "unnamed"))}</b><small>${esc(this.time(p.start))}</small></div><button class="btn go" data-act="edit-print" data-id="${esc(p.id)}">${this.t("enter")}</button></div>`).join("")}` : ""}
+      ${damp.length ? `<h2>💧 ${this.t("drySpools")}</h2>${damp.map((s) => `<div class="row">${this.dot(s)}<button class="link t" data-act="edit-spool" data-id="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc(s.material)}${s.how[0] ? ` · ${this.t("dryHow", { heat: s.how[0], hours: s.how[1] })}` : ""}</small></button><button class="btn" data-act="dried" data-id="${esc(s.id)}" aria-label="${this.t("dryDid")}: ${esc(s.name)}">✓ ${this.t("dryDid")}</button></div>`).join("")}` : ""}
       ${low.length ? `<h2>${this.t("lowSpools")}</h2>${low.map((s) => `<div class="row">${this.dot(s)}<button class="link t" data-act="edit-spool" data-id="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc([s.material, s.brand].filter(Boolean).join(" · "))} · ${this.t("left", { n: this.num(s.left, 0) })}</small></button>${this.data.can_shop ? `<button class="btn" data-act="shop" data-id="${esc(s.id)}">${s.shopped ? `✓ ${this.t("onList")}` : `🛒 ${this.t("shopAdd")}`}</button>` : ""}</div>`).join("")}` : ""}
       <h2>${this.t("month")}</h2><div class="stats"><div class="stat"><b>${month.prints}</b><small>${this.t("mPrints")}</small></div><div class="stat"><b>${esc(this.money(month.cost))}</b><small>${this.t("mCost")}</small></div><div class="stat"><b>${esc(this.g(month.grams))}</b><small>${this.t("mGrams")}</small></div></div>
       ${month.failed ? `<p class="sub">${this.t("mFailed", { n: month.failed, cost: this.money(month.lost) })}</p>` : ""}
@@ -492,6 +504,7 @@ class PrintMatePanel extends Base {
       <details><summary>${this.t("advanced")}</summary>${this.field("brand", s.brand ?? last.brand ?? "", 'maxlength="80"')}${isNew ? this.field("low", 100, 'inputmode="decimal"') : ""}
         <div class="two">${this.field("density", s.density ?? "", 'inputmode="decimal"')}${this.field("diameter", s.diameter ?? last.diameter ?? 1.75, 'inputmode="decimal"')}</div>
         <label>${this.t("note")}<textarea name="note" rows="2" maxlength="500">${esc(s.note)}</textarea></label></details>
+      <details><summary>💧 ${this.t("drying")}</summary><div class="two">${this.field("opened", s.opened, 'type="date"')}${this.field("dried", s.dried, 'type="date"')}</div>${this.field("dry", s.dry, 'inputmode="numeric"')}<small>${this.t("dryHint")}</small></details>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button>${isNew ? "" : `<button class="btn bad" type="button" data-act="remove_spool" data-id="${esc(s.id)}">${this.t("remove")}</button>`}</div></form>`);
     const form = this.dialog.querySelector("form");
     const f = form.elements;
@@ -508,7 +521,7 @@ class PrintMatePanel extends Base {
     });
     this.onSave = async (data) => {
       const get = (k) => data.get(k);
-      const spool = { id: s.id || "", name: get("name"), material: get("material"), color: get("color"), price: get("spoolPrice"), net: get("net"), left: get("leftNow"), low: get("low"), brand: get("brand"), density: get("density"), diameter: get("diameter"), note: get("note") };
+      const spool = { id: s.id || "", name: get("name"), material: get("material"), color: get("color"), price: get("spoolPrice"), net: get("net"), left: get("leftNow"), low: get("low"), brand: get("brand"), density: get("density"), diameter: get("diameter"), note: get("note"), opened: get("opened"), dried: get("dried"), dry: get("dry") };
       if (await this.do("spool", { spool, more: isNew ? Math.max(0, Math.min(49, (parseInt(get("more"), 10) || 1) - 1)) : 0 })) this.dialog.close();
     };
   }
@@ -811,7 +824,7 @@ class PrintMatePanel extends Base {
     else if (act === "hub") openHub(this._hass);
     else if (act === "enqueue") this.queueForm({});
     else if (act === "enqueue-file") this.queueForm({ name: this.sliced.name, hours: this.sliced.seconds / 3600, grams: this.sliced.grams.reduce((a, b) => a + b, 0), file: true });
-    else if (act === "unqueue" || act === "first") this.do(act, { id });
+    else if (act === "unqueue" || act === "first" || act === "dried") this.do(act, { id });
     else if (act === "look") openLook(this._hass, "printmate", { accent: "#3f5fa8" });
     else if (act === "new-printer") this.findPrinter();
     else if (act === "pick-printer") this.printerForm(id ? this.found[Number(id)] : {});
@@ -1001,6 +1014,7 @@ class PrintMatePanel extends Base {
       ${this.field("kwh", this.plain(s.kwh, 4), 'inputmode="decimal"')}
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
       ${this.data.can_shop ? `<input type="hidden" name="has_shop" value="1"><label class="check"><input type="checkbox" name="auto_shop" ${s.auto_shop ? "checked" : ""}>${this.t("autoShop")}</label>` : ""}
+      <label class="check"><input type="checkbox" name="dry" ${s.dry ? "checked" : ""}>${this.t("dryTell")}</label>
       <label class="check"><input type="checkbox" name="voice" ${s.voice ? "checked" : ""}>${this.t("voice")}</label><small>${this.t("voiceHint")}</small>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>
       <h3>${this.t("backup")}</h3><button class="btn" data-act="backup">💾 ${this.t("backupOpen")}</button>`);
@@ -1010,7 +1024,7 @@ class PrintMatePanel extends Base {
   }
 
   saveSettings(data) {
-    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), phones: data.getAll("phone"), voice: data.has("voice"), ...(data.has("has_shop") && { auto_shop: data.has("auto_shop") }) } });
+    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), phones: data.getAll("phone"), voice: data.has("voice"), dry: data.has("dry"), ...(data.has("has_shop") && { auto_shop: data.has("auto_shop") }) } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */

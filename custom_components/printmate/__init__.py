@@ -29,7 +29,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
-from . import hub
+from . import hub, mates
 from .book import DENSITY, Book, BookError
 from .const import BACKUP, DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import PrintMate, PrintMateEntry
@@ -111,7 +111,7 @@ def ws_subscribe(
         if mate := _mate(hass):
             connection.send_message(websocket_api.event_message(msg["id"], mate.public()))
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL, send)
+    mates.watch(connection, msg["id"], async_dispatcher_connect(hass, SIGNAL, send))
     connection.send_result(msg["id"])
     send()
 
@@ -131,6 +131,10 @@ async def _spool(mate: PrintMate, data: dict[str, Any]) -> Any:
     for _ in range(more):  # flere ens ruller på én gang
         mate.book.save_spool({**data["spool"], "id": ""})
     return await _save(mate, key)
+
+
+async def _dried(mate: PrintMate, data: dict[str, Any]) -> None:
+    await mate.dried(data["id"])
 
 
 async def _remove_spool(mate: PrintMate, data: dict[str, Any]) -> Any:
@@ -254,6 +258,7 @@ ACTIONS: dict[str, Action] = {
     "stop_wait": _stop_wait,
     "spool": _spool,
     "remove_spool": _remove_spool,
+    "dried": _dried,
     "printer": _printer,
     "remove_printer": _remove_printer,
     "load": _load,
@@ -288,7 +293,12 @@ async def ws_do(
         connection.send_error(msg["id"], "admin", "Only administrators can change this")
         return
     try:
-        result = await ACTIONS[msg["action"]](mate, msg["data"])
+        work = ACTIONS[msg["action"]](mate, msg["data"])
+        if msg["action"].startswith("remove_") or msg["action"] == "unqueue":
+            # Med et print følger gram og timer, så der skal alt eller intet tilbage
+            result = await mate.regrets.run(work, whole=msg["action"] == "remove_print")
+        else:
+            result = await work
     except BookError as err:
         connection.send_error(msg["id"], str(err), str(err))
     except (KeyError, TypeError, ValueError, AttributeError):
