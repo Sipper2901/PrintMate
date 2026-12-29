@@ -364,11 +364,24 @@ class Book:
         return self._finish(key, None, _time(run["seen"])) if self._lost(printer, now) else None
 
     @staticmethod
-    def _lost(printer: Mapping[str, Any], now: datetime) -> bool:
-        return now - _time(printer["run"]["seen"]) >= GONE
+    def _heard(run: Mapping[str, Any]) -> datetime:
+        """Sidst printeren kan have svaret. Mens Home Assistant var slukket, tæller ikke."""
+        return max(_time(run["seen"]), _time(run.get("back") or run["seen"]))
 
-    @staticmethod
-    def _guess(printer: Mapping[str, Any], seen: Mapping[str, Any], now: datetime) -> str | None:
+    @classmethod
+    def _lost(cls, printer: Mapping[str, Any], now: datetime) -> bool:
+        return now - cls._heard(printer["run"]) >= GONE
+
+    def back(self, now: datetime) -> None:
+        """Home Assistant er lige startet, så printerne får tid til at melde sig."""
+        for printer in self.printers.values():
+            if printer["run"]:
+                printer["run"]["back"] = _iso(now)
+
+    @classmethod
+    def _guess(
+        cls, printer: Mapping[str, Any], seen: Mapping[str, Any], now: datetime
+    ) -> str | None:
         """Uden en sensor til tilstanden: brug fremgangen eller strømmen."""
         run, progress = printer["run"], seen.get("progress")
         if printer["progress"]:
@@ -384,7 +397,7 @@ class Book:
             return None  # måleren svarer ikke
         if (watts or 0) >= printer["watts"]:
             return "printing"
-        if run and now - _time(run["seen"]) < timedelta(minutes=printer["pause"]):
+        if run and now - cls._heard(run) < timedelta(minutes=printer["pause"]):
             return None
         return "quiet"
 

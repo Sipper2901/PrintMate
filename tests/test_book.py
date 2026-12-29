@@ -229,3 +229,26 @@ def test_backup() -> None:
             continue
         with pytest.raises(BookError, match="backup"):
             Book.restore(data)
+
+
+def test_en_tavs_taeller_er_ikke_et_faerdigt_print() -> None:
+    book = Book()
+    key = book.save_printer({"name": "Ender", "meter": "sensor.e", "watts": 50, "pause": 5})
+    on = {"state": None, "progress": None, "watts": 100, "counter": True}
+    assert book.follow(key, on, NOW) == "start"
+    gone = {**on, "watts": None, "counter": False}
+    assert book.follow(key, gone, NOW + timedelta(minutes=10)) is None
+    quiet = {**on, "watts": None}  # tælleren svarer, men står stille
+    assert book.follow(key, quiet, NOW + timedelta(minutes=11))["outcome"] == "done"
+
+
+def test_en_genstart_slutter_ikke_et_print() -> None:
+    book = Book()
+    key = book.save_printer({"name": "P1S", "status": "sensor.p"})
+    book.follow(key, {"state": "printing"}, NOW)
+    book = Book(book.dump())
+    now = NOW + timedelta(hours=2)  # Home Assistant var slukket i to timer
+    book.back(now)
+    assert book.follow(key, {"state": None}, now) is None
+    done = book.follow(key, {"state": None}, now + timedelta(minutes=31))
+    assert done["end"] == NOW.isoformat()

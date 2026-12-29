@@ -123,12 +123,14 @@ class PrintMate:
         self._shopping = False
         self._shop_again = self.now
         self._planning = False
+        self._again = False
         self.speak = Speak(
             hass, "PrintMate", SENTENCES, self.spoken, lambda: self.book.settings["voice"]
         )
 
     async def load(self) -> None:
         self.book = Book(await self.store.async_load())
+        self.book.back(self.now)
         self.watch()
         self.entry.async_on_unload(self._unwatch)
         self.entry.async_on_unload(async_track_time_change(self.hass, self._minute, second=0))
@@ -411,15 +413,16 @@ class PrintMate:
     async def plan(self) -> None:
         """Giv alt i køen en printer, en rulle og den billigste tid. Det første kommer først."""
         if self._planning:
+            self._again = True
             return
-        self._planning = True
+        self._planning, self._again = True, False
         try:
             free, used = self._free(), {}
             for printer in self.book.printers.values():
                 for spool, grams in self.book.job_use(printer, (printer["run"] or {}).get("name")):
                     used[spool] = used.get(spool, 0) + grams
             for row in list(self.book.queue):
-                if not row["told"]:
+                if not row["told"] or row["printer"] not in free:  # printeren kan være slettet
                     printer, spool, why = self.book.pick(row, free, used)
                     at = free.get(printer)
                     if at and not why:
@@ -430,7 +433,7 @@ class PrintMate:
                         if best := await mates.call(self.hass, "wattmate", "best", need):
                             at = best["start"]
                     row.update(
-                        printer=printer, spool=spool, why=why,
+                        printer=printer, spool=spool, why=why, told=False,
                         at=at.isoformat() if at and not why else None,
                     )  # fmt: skip
                 if row["at"]:
@@ -441,6 +444,8 @@ class PrintMate:
                     used[row["spool"]] = used.get(row["spool"], 0) + row["grams"]
         finally:
             self._planning = False
+        if self._again:  # køen blev ændret imens
+            await self.plan()
 
     async def _next(self) -> bool:
         """Sig til, når det er tid til det næste i køen."""
@@ -496,7 +501,8 @@ class PrintMate:
         text = self.say("buy", name=name)
         if not await mates.call(self.hass, "menumate", "shop", "PrintMate", text):
             return False
-        spool["shopped"] = True
+        if spool := self.book.spools.get(key):  # den kan være rettet eller slettet imens
+            spool["shopped"] = True
         return True
 
     @callback
@@ -606,6 +612,7 @@ class PrintMate:
             times = ENERGY.get(unit) if counter else POWER.get(unit)
             value = None if value is None or times is None else value * times
             watts = self.book.measure(key, value, counter, self.now)
+            counter = counter and value is not None  # en tavs måler er ikke det samme som 0 W
         before = (printer["run"] or {}).get("state")
         news = self.book.follow(
             key,

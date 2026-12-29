@@ -191,3 +191,35 @@ async def test_stemmen(hass, entry) -> None:  # noqa: F811
     assert "knapper" in await mate.spoken("hold", {})
     with pytest.raises((BookError, HomeAssistantError)):
         await mate.steer(next(iter(mate.book.printers)), "hold")
+
+
+async def test_en_slettet_printer_slipper_koeen(hass, entry) -> None:  # noqa: F811
+    mate = entry.runtime_data
+    old = mate.book.save_printer({"name": "Gammel", "status": "sensor.g"})
+    mate.book.save_spool(spool())
+    mate.book.enqueue({"name": "Vase", "grams": 20, "hours": 2})
+    await mate.plan()
+    mate.book.queue[0]["told"] = mate.now.isoformat()
+    mate.book.remove_printer(old)
+    await mate.plan()
+    assert mate.book.queue[0]["why"] == "printer" and not mate.book.queue[0]["told"]
+    new = mate.book.save_printer({"name": "Ny", "status": "sensor.n"})
+    await mate.plan()
+    assert mate.book.queue[0]["printer"] == new and mate.book.queue[0]["at"]
+
+
+async def test_nyt_i_koeen_mens_den_bliver_planlagt(hass, entry) -> None:  # noqa: F811
+    mate = entry.runtime_data
+    mate.book.save_printer({"name": "P1S", "status": "sensor.p"})
+    mate.book.save_spool(spool())
+    mate.book.enqueue({"name": "Vase", "grams": 20, "hours": 2})
+
+    async def best(need):
+        if len(mate.book.queue) == 1:
+            mate.book.enqueue({"name": "Krog", "grams": 20, "hours": 1})
+            await mate.plan()  # den første er stadig i gang
+        return {"start": need["after"], "cost": 1, "now": 2}
+
+    mates.join(hass, "wattmate", "WattMate", "/wattmate", best=best)
+    await mate.plan()
+    assert all(row["at"] for row in mate.book.queue) and len(mate.book.queue) == 2
