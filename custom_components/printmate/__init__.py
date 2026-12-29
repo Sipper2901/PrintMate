@@ -125,8 +125,10 @@ async def _save(mate: PrintMate, key: str | None = None) -> Any:
 
 
 async def _spool(mate: PrintMate, data: dict[str, Any]) -> Any:
+    more = max(0, int(data.get("more") or 0))
+    mate.book.room(more + (not data["spool"].get("id")))  # enten alle eller ingen
     key = mate.book.save_spool(data["spool"])
-    for _ in range(int(data.get("more") or 0)):  # flere ens ruller på én gang
+    for _ in range(more):  # flere ens ruller på én gang
         mate.book.save_spool({**data["spool"], "id": ""})
     return await _save(mate, key)
 
