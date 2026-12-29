@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -697,8 +697,8 @@ class Book:
         row = {
             "id": new_id(),
             "name": name,
-            "grams": max(round(grams, 1), 0.1),
-            "hours": max(round(hours, 2), 0.01),
+            "grams": min(max(round(grams, 1), 0.1), 100_000),
+            "hours": min(max(round(hours, 2), 0.01), 1000),
             "material": raw.get("material") if raw.get("material") in DENSITY else "PLA",
             "color": color if COLOR.match(color) else "",
             "many": colors > 1,  # flere farver bruger de ruller, der sidder i printeren
@@ -795,11 +795,12 @@ class Book:
         """En bog fra en fil, man selv har valgt. Alt bliver tjekket, som var det skrevet ind."""
         try:
             raw, book = cls(data), cls()
+            raw.let_go()
             for key, spool in raw.spools.items():
                 left = float(spool["left"])
                 if not ROW_ID.match(key) or not math.isfinite(left):
                     raise BookError("backup")
-                new = book.save_spool({**spool, "id": "", "left": max(left, 0)})
+                new = book.save_spool({**spool, "id": "", "left": min(max(left, 0), 1e5)})
                 book.spools[key] = {**book.spools.pop(new), "told": bool(spool["told"]),
                                     "dry_told": bool(spool["dry_told"])}  # fmt: skip
             for key, printer in raw.printers.items():
@@ -820,10 +821,34 @@ class Book:
                 least = {"grams": row["grams"] or 0.1, "hours": row["hours"] or 0.01}
                 book.enqueue({**row, **least})
                 book.queue[-1].update(id=row["id"], many=row["many"] is True)
+            for row in raw.waiting[:MAX_WAIT]:  # er tiden gået, ryger den ud af sig selv
+                if not ROW_ID.match(row["id"]):
+                    raise BookError("backup")
+                at = _iso(_time(row["at"]))
+                book.waiting.append({"id": row["id"], "name": _text(row["name"], 200), "at": at})
             book.set_settings(raw.settings)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as err:
             raise BookError("backup") from err
         return book
+
+    def let_go(self, first: Container[str] = ()) -> None:
+        """En rulle, der er slettet eller sat i en anden printer, er ikke i den, der kom tilbage.
+
+        first er de printere, der hele tiden var der. De beholder deres."""
+        taken: set[str] = set()
+        for key in sorted(self.printers, key=lambda k: k not in first):
+            slots = self.printers[key]["slots"]
+            for i, spool in enumerate(slots):
+                if spool and (spool in taken or spool not in self.spools):
+                    slots[i] = ""
+                taken.add(spool)
+
+    def go_on(self, old: Book) -> None:
+        """Bogen er hentet fra en backup, men det, der printes, er nu og ikke dengang."""
+        for key, printer in self.printers.items():
+            now = old.printers.get(key)
+            if now and all(printer[k] == now[k] for k in ("device", "status", "meter")):
+                printer["run"], printer["last"] = now["run"], now["last"]
 
     def add_missing(self, other: Book) -> None:
         """Tag det med fra en backup, som ikke er her i forvejen. Intet bliver ændret."""
@@ -842,6 +867,9 @@ class Book:
         self.jobs = {**other.jobs, **self.jobs}
         waits = {r["id"] for r in self.queue}
         self.queue += [r for r in other.queue if r["id"] not in waits][: MAX_QUEUE - len(waits)]
+        known = {r["id"] for r in self.waiting}
+        rows = [*self.waiting, *(r for r in other.waiting if r["id"] not in known)]
+        self.waiting = sorted(rows[:MAX_WAIT], key=lambda r: r["at"])
         known = {p["id"] for p in self.prints}
         rows = [*self.prints, *(p for p in other.prints if p["id"] not in known)]
         self.prints = sorted(rows, key=lambda p: p["start"])[-MAX_PRINTS:]
