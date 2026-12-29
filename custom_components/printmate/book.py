@@ -634,8 +634,8 @@ class Book:
         row = {
             "id": new_id(),
             "name": name,
-            "grams": round(grams, 1),
-            "hours": round(hours, 2),
+            "grams": max(round(grams, 1), 0.1),
+            "hours": max(round(hours, 2), 0.01),
             "material": raw.get("material") if raw.get("material") in DENSITY else "PLA",
             "color": color if COLOR.match(color) else "",
             "many": colors > 1,  # flere farver bruger de ruller, der sidder i printeren
@@ -750,6 +750,12 @@ class Book:
             for job in raw.jobs.values():
                 book.save_job(job)
             book.prints = [_print(p) for p in raw.prints[-MAX_PRINTS:]]
+            for row in raw.queue:  # hvor og hvornår bliver regnet ud igen
+                if not ROW_ID.match(row["id"]):
+                    raise BookError("backup")
+                least = {"grams": row["grams"] or 0.1, "hours": row["hours"] or 0.01}
+                book.enqueue({**row, **least})
+                book.queue[-1].update(id=row["id"], many=row["many"] is True)
             book.set_settings(raw.settings)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as err:
             raise BookError("backup") from err
@@ -770,6 +776,8 @@ class Book:
             printer["slots"] = ["" if s in taken else s for s in printer["slots"]]
         self.printers = {**self.printers, **printers}
         self.jobs = {**other.jobs, **self.jobs}
+        waits = {r["id"] for r in self.queue}
+        self.queue += [r for r in other.queue if r["id"] not in waits][: MAX_QUEUE - len(waits)]
         known = {p["id"] for p in self.prints}
         rows = [*self.prints, *(p for p in other.prints if p["id"] not in known)]
         self.prints = sorted(rows, key=lambda p: p["start"])[-MAX_PRINTS:]

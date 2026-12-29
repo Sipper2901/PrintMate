@@ -31,7 +31,7 @@ from homeassistant.util import dt as dt_util
 
 from . import hub
 from .book import DENSITY, Book, BookError
-from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
+from .const import BACKUP, DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import PrintMate, PrintMateEntry
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -301,7 +301,6 @@ async def ws_do(
 
 # ---- backup ----
 
-BACKUP = 1  # udgaven af filens indhold
 MAX_BACKUP = 10 * 1024 * 1024
 
 

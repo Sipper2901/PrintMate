@@ -100,5 +100,19 @@
         }
       }
     }
+  },
+  "issues": {
+    "phone": {
+      "title": "PrintMate can't send to {phone}",
+      "description": "The phone \"{phone}\" is chosen in PrintMate, but it no longer exists in Home Assistant, so its notifications aren't sent. Open the Home Assistant app on the phone, or choose another phone in PrintMate's settings."
+    },
+    "thing": {
+      "title": "{name} is missing an entity in PrintMate",
+      "description": "{entity} is chosen for {name}, but it no longer exists. It may have been deleted or renamed. Edit {name} in PrintMate and choose it again."
+    },
+    "price": {
+      "title": "PrintMate is missing the electricity price",
+      "description": "{entity} is chosen as the electricity price, but it hasn't answered for a day. Until it does, power is counted at the fixed price from the settings."
+    }
   }
 }

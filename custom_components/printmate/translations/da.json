@@ -100,5 +100,19 @@
         }
       }
     }
+  },
+  "issues": {
+    "phone": {
+      "title": "PrintMate kan ikke sende til {phone}",
+      "description": "Telefonen \"{phone}\" er valgt i PrintMate, men den findes ikke i Home Assistant mere, så dens beskeder bliver ikke sendt. Åbn appen Home Assistant på telefonen, eller vælg en anden telefon i PrintMates indstillinger."
+    },
+    "thing": {
+      "title": "{name} mangler en enhed i PrintMate",
+      "description": "{entity} er valgt til {name}, men den findes ikke mere. Den kan være slettet eller have fået et nyt navn. Ret {name} i PrintMate, og vælg den igen."
+    },
+    "price": {
+      "title": "PrintMate mangler elprisen",
+      "description": "{entity} er valgt som elpris, men den har ikke svaret i et døgn. Så længe bliver prisen på strøm regnet med den faste pris fra indstillingerne."
+    }
   }
 }
