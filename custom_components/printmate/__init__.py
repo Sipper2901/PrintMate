@@ -209,7 +209,7 @@ async def _best(mate: PrintMate, data: dict[str, Any]) -> Any:
 
 async def _wait(mate: PrintMate, data: dict[str, Any]) -> Any:
     at = dt_util.parse_datetime(str(data["at"]))
-    if at is None:
+    if at is None or not 2000 < at.year < 2100:
         raise BookError("time")
     return await _save(mate, mate.book.wait(data.get("name"), dt_util.as_utc(at), mate.now))
 

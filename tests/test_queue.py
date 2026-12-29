@@ -223,3 +223,8 @@ async def test_nyt_i_koeen_mens_den_bliver_planlagt(hass, entry) -> None:  # noq
     mates.join(hass, "wattmate", "WattMate", "/wattmate", best=best)
     await mate.plan()
     assert all(row["at"] for row in mate.book.queue) and len(mate.book.queue) == 2
+
+
+async def test_et_umuligt_tidspunkt(hass, entry, hass_ws_client) -> None:  # noqa: F811
+    answer = await ask(await hass_ws_client(hass), "wait", {"name": "Vase", "at": "0001-01-01"})
+    assert answer["error"]["code"] == "time"
