@@ -20,16 +20,17 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import copies, hub, mates, post, printers, problems
-from .book import ENTITIES, HELPERS, Book, BookError, clean_name, total
+from .book import DRY, ENTITIES, HELPERS, Book, BookError, clean_name, total
 from .const import BACKUP, DOMAIN, EVENT_DONE, PANEL_URL, SIGNAL, STORAGE_KEY, STORAGE_VERSION
 from .speak import Speak, listed
+from .undo import Undo
 
 _LOGGER = logging.getLogger(__name__)
 POWER = {"W": 1, "kW": 1000, "MW": 1_000_000}
 ENERGY = {"Wh": 0.001, "kWh": 1, "MWh": 1000}
 WEIGHT = {"g": 1, "kg": 1000}
 LENGTH = {"mm": 1, "cm": 10, "m": 1000}
-HOLD, GO = "PRINTMATE_HOLD_", "PRINTMATE_GO_"  # knapperne på beskeden
+HOLD, GO, DRIED = "PRINTMATE_HOLD_", "PRINTMATE_GO_", "PRINTMATE_DRIED_"  # knapperne på beskeden
 AHEAD = timedelta(hours=24)  # så længe må et print i køen vente på billig strøm
 TRAY = re.compile(r"^AMS (\d+) Tray (\d+)$")
 SAY = {
@@ -44,6 +45,13 @@ SAY = {
     ),
     "short": ("{name} har måske ikke nok filament", "{name} may not have enough filament"),
     "missing": ("{spool} mangler ca. {grams} g", "{spool} is about {grams} g short"),
+    "damp": ("Tør {spool}", "Dry {spool}"),
+    "damp_text": (
+        "{material} suger fugt og har ligget åbent længe: {heat} °C i {hours} timer.",
+        "{material} soaks up moisture and has been open a long time: {heat} °C for {hours} hours.",
+    ),
+    "damp_own": ("Den har ligget åbent længe.", "It has been open a long time."),
+    "damp_did": ("Den er tørret", "It's dried"),
     "low": ("{spool} er næsten tom", "{spool} is almost empty"),
     "now": ("Start {name} nu", "Start {name} now"),
     "cheap": ("Nu er strømmen billigst.", "Power is at its cheapest now."),
@@ -118,6 +126,7 @@ class PrintMate:
         self.hass = hass
         self.entry = entry
         self.book = Book()
+        self.regrets = Undo(lambda: self.book, ("spools", "printers", "prints", "jobs", "queue"))
         self.seen: Book | None = None  # en backup, der er set, men ikke valgt endnu
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._watched: set[str] = set()
@@ -180,6 +189,7 @@ class PrintMate:
 
     async def changed(self) -> None:
         """Gem, og fortæl det til skærme og enheder."""
+        self.regrets.seal()
         self.watch()
         self.speak.listen()
         await self.store.async_save(self.book.dump())
@@ -208,6 +218,9 @@ class PrintMate:
                 backup=self.save_backup,
                 look_backup=self.look_backup,
                 use_backup=self.use_backup,
+                find=self.search,
+                week=self.week,
+                undo=self.undo,
             )
         )
         self.buy()
@@ -252,6 +265,41 @@ class PrintMate:
                 }
             )
         return rows
+
+    def search(self) -> list[dict[str, Any]]:
+        """Alt, man kan søge i fra ✨-menuen."""
+        url, rows = f"/{PANEL_URL}", []
+        for spool in self.book.spools.values():
+            about = " ".join(x for x in (spool["brand"], spool["material"]) if x)
+            left = self.say("left", grams=max(round(spool["left"]), 0))
+            rows.append({"icon": "🧵", "text": spool["name"], "note": f"{about} · {left}",
+                         "words": spool["note"], "url": url})  # fmt: skip
+        rows += [{"icon": "🖨️", "text": p["name"], "url": url} for p in self.book.printers.values()]
+        for row in reversed(self.book.prints):
+            day = datetime.fromisoformat(row["start"]).astimezone(self.zone)
+            if row["name"]:
+                rows.append(
+                    {"icon": "🧱", "text": row["name"], "note": f"{day:%d.%m.%Y}", "url": url}
+                )
+        rows += [{"icon": "⏳", "text": r["name"], "url": url} for r in self.book.queue]
+        return rows
+
+    def week(self) -> list[dict[str, Any]]:
+        """Filament, der skal tørres de næste syv dage, til ugens overblik."""
+        if not self.book.settings["dry"]:
+            return []
+        last = self.now.astimezone(self.zone).date() + timedelta(days=7)
+        days = [(s["name"], self.book.dry_day(k)) for k, s in self.book.spools.items()]
+        return [{"icon": "💧", "text": self.say("damp", spool=name), "day": day.isoformat()}
+                for name, day in days if day and day <= last]  # fmt: skip
+
+    async def undo(self, key: Any) -> bool:
+        """Læg det, der lige blev slettet, tilbage."""
+        if not self.regrets.use(key):
+            return False
+        await self.plan()  # køen får en ny tid, for den gamle kan være gået
+        await self.changed()
+        return True
 
     # --- kom i gang ------------------------------------------------------------------------
 
@@ -372,6 +420,10 @@ class PrintMate:
 
     async def _pressed(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
+        if (key := action.removeprefix(DRIED)) != action:
+            if key in self.book.spools:
+                await self.dried(key)
+            return
         for start, what in ((HOLD, "hold"), (GO, "go")):
             key = action.removeprefix(start)
             printer = self.book.printers.get(key)
@@ -676,6 +728,8 @@ class PrintMate:
             for row in ready:
                 title = self.say("now", name=row["name"] or self.say("print"))
                 await self._push(title, self.say("cheap"), f"printmate-wait-{row['id']}", "now")
+        if (local := self.now.astimezone(self.zone)).hour == 17 and local.minute == 0:
+            await self.tell_damp()
         if self.book.queue:
             fresh = self.now.minute % 15 == 0
             if fresh:
@@ -725,6 +779,29 @@ class PrintMate:
             title = self.say("low", spool=spool["name"])
             text = self.say("left", grams=max(round(spool["left"]), 0))
             await self._push(title, text, f"printmate-spool-{key}")
+
+    async def tell_damp(self) -> None:
+        """Én gang om dagen: filament, der har suget fugt."""
+        if not self.book.settings["dry"]:
+            return
+        today = self.now.astimezone(self.zone).date()
+        before = [s["opened"] for s in self.book.spools.values()]
+        found = [(k, dict(self.book.spools[k])) for k in self.book.damp(today)]
+        if found or before != [s["opened"] for s in self.book.spools.values()]:
+            await self.changed()
+        for key, spool in found:
+            text = self.say("damp_own")
+            if spool["material"] in DRY:
+                _, heat, hours = DRY[spool["material"]]
+                name = {"PA": "Nylon"}.get(spool["material"], spool["material"])
+                text = self.say("damp_text", material=name, heat=heat, hours=hours)
+            actions = [{"action": DRIED + key, "title": self.say("damp_did")}]
+            title = self.say("damp", spool=spool["name"])
+            await self._push(title, text, f"printmate-dry-{key}", actions=actions)
+
+    async def dried(self, key: str) -> None:
+        self.book.dried(key, self.now.astimezone(self.zone).date())
+        await self.changed()
 
     # --- find printere ---------------------------------------------------------------------
 

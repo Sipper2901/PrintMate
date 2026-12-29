@@ -10,6 +10,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
+from custom_components.printmate.book import Book
 from custom_components.printmate.const import DOMAIN, EVENT_DONE
 
 
@@ -174,3 +175,70 @@ async def test_det_der_er_galt_staar_under_reparationer(hass, entry) -> None:
     mate._read_price()
     assert set(mate.problems()) == {"phone:mobile_app_væk", "price", "thing:sensor.p1s"}
     assert mate.book.printers[key]["name"] in str(mate.problems())
+
+
+async def test_toerring(hass, entry, hass_ws_client, freezer) -> None:
+    mate, ws = entry.runtime_data, await hass_ws_client(hass)
+    sent = async_mock_service(hass, "notify", "mobile_app_test")
+    mate.book.set_settings({"phones": ["mobile_app_test"]})
+    rows = {
+        "nylon": {"name": "Sort", "material": "PA", "opened": "2026-12-20"},
+        "pla": {"name": "Hvid", "material": "PLA", "opened": "2026-12-20"},
+        "never": {"name": "Rød", "material": "PA", "opened": "2026-12-20", "dry": 0},
+        "own": {"name": "Blå", "material": "PLA", "opened": "2026-12-20", "dry": "5"},
+        "closed": {"name": "Gul", "material": "PA"},
+    }
+    keys = {k: mate.book.save_spool(r) for k, r in rows.items()}
+    mate.book.save_printer({"name": "P1", "slots": [keys["pla"]]})
+    await mate.tell_damp()
+    await mate.tell_damp()
+    assert [c.data["title"] for c in sent] == ["Dry Sort", "Dry Blå"]
+    assert "Nylon" in sent[0].data["message"] and "80 °C" in sent[0].data["message"]
+    # Navnet kan rettes uden en ny besked, og alt kommer med i en backup
+    mate.book.save_spool({**mate.book.spools[keys["nylon"]], "id": keys["nylon"], "name": "Sort 2"})
+    assert Book.restore(mate.book.dump()).spools == mate.book.spools
+    press = {"action": sent[0].data["data"]["actions"][0]["action"]}
+    hass.bus.async_fire("mobile_app_notification_action", press)
+    await hass.async_block_till_done()
+    assert mate.book.dry_day(keys["nylon"]).isoformat() == "2026-12-30"
+    assert [r["text"] for r in mate.week()] == ["Dry Sort 2", "Dry Blå"]
+    # En rulle i en printer regnes for åbnet
+    mate.book.printers[next(iter(mate.book.printers))]["slots"] = [keys["closed"]]
+    await mate.tell_damp()
+    assert mate.book.spools[keys["closed"]]["opened"] == "2026-12-28"
+    wrong = {"spool": {"name": "x", "opened": "i går"}}
+    assert (await ask(ws, "spool", wrong))["error"]["code"] == "date"
+    assert (await ask(ws, "dried", {"id": keys["closed"]}))["success"]
+    assert {"Sort 2", "P1"} <= {r["text"] for r in mate.search()}
+
+
+async def test_fortryd(hass, entry, hass_ws_client) -> None:
+    mate, ws = entry.runtime_data, await hass_ws_client(hass)
+    spool = mate.book.save_spool({"name": "Sort", "left": 1000})
+    printer = mate.book.save_printer({"name": "P1", "slots": [spool]})
+    more = {"name": "Vase", "use": [{"spool": spool, "grams": 100}], "printer": printer,
+            "start": "2026-12-28T08:00:00+00:00", "end": "2026-12-28T09:00:00+00:00"}  # fmt: skip
+    assert (await ask(ws, "add_print", {"print": more}))["success"]
+    cup = {"print": {"name": "Kop", "grams": 5, "hours": 1}}
+    assert (await ask(ws, "enqueue", cup))["success"]
+    await hass.async_block_till_done()
+    before = json.loads(json.dumps(mate.book.dump()))
+    row, wait = mate.book.prints[0]["id"], mate.book.queue[0]["id"]
+    for action, data in (
+        ("remove_print", {"id": row, "back": True}),
+        ("remove_spool", {"id": spool}),
+        ("remove_printer", {"id": printer}),
+        ("unqueue", {"id": wait}),
+    ):
+        key = (await ask(ws, action, data))["result"]["undo"]
+        assert mate.book.dump() != before
+        assert await mate.undo(key), action
+        now = mate.book.dump()
+        for name in ("spools", "printers", "prints", "jobs"):
+            assert now[name] == before[name], (action, name)
+        assert [q["id"] for q in now["queue"]] == [wait]
+        assert not await mate.undo(key)
+    # Er der printet mere imens, kommer det halve ikke tilbage
+    key = (await ask(ws, "remove_print", {"id": row, "back": True}))["result"]["undo"]
+    mate.book.spools[spool]["left"] = 1
+    assert not await mate.undo(key) and not mate.book.prints
