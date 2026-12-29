@@ -44,7 +44,12 @@ test("prusas binære fil", async () => {
 });
 test("bambus 3mf", async () => {
   const xml = '<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="600"/><filament id="3" tray_info_idx="x" type="PETG" color="#FF0000" used_m="1.0" used_g="3.25" /></plate><plate><filament id="1" used_g="9"/></plate></config>';
-  assert.deepEqual(parseBambu(xml), { grams: [0, 0, 3.25], materials: ["", "", "PETG"], seconds: 600 });
+  assert.deepEqual(parseBambu(xml), {
+    grams: [9, 0, 3.25], materials: ["", "", "PETG"], seconds: 600,
+    plates: [{ grams: [0, 0, 3.25], materials: ["", "", "PETG"], seconds: 600, index: 1 }, { grams: [9], materials: [""], seconds: 0, index: 2 }],
+  });
+  assert.deepEqual(parseBambu(xml.replace(/<plate><filament.*?<\/plate>/, "")), { grams: [0, 0, 3.25], materials: ["", "", "PETG"], seconds: 600 });
+  assert.deepEqual(parseBambu("<plate></plate>").grams, []);
   const name = Buffer.from("Metadata/slice_info.config");
   const data = zlib.deflateRawSync(Buffer.from(xml));
   const local = Buffer.alloc(30);
@@ -60,6 +65,6 @@ test("bambus 3mf", async () => {
   end.writeUInt32LE(46 + name.length, 12);
   end.writeUInt32LE(30 + name.length + data.length, 16);
   const zip = Buffer.concat([local, name, data, dir, name, end]);
-  assert.deepEqual((await readFile(file(zip, "x.3mf"))).grams, [0, 0, 3.25]);
+  assert.deepEqual((await readFile(file(zip, "x.3mf"))).grams, [9, 0, 3.25]);
   await assert.rejects(readFile(file(Buffer.concat([Buffer.from("PK\x03\x04"), end]), "tom.3mf")));
 });

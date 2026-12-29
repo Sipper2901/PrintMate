@@ -346,7 +346,10 @@ class PrintMatePanel extends Base {
     if (!this._hass) return;
     this.follow();
     // Beregneren bliver ikke tegnet om, mens der bliver skrevet i den
-    if (this.tab === "calc" && this.data && this.main.querySelector("#calc")) return;
+    if (this.tab === "calc" && this.data && this.main.querySelector("#calc")) {
+      this.drawJobs(); // men en fil, der lige er husket, skal kunne ses
+      return;
+    }
     const search = this.shadowRoot.activeElement && this.shadowRoot.activeElement.id === "search";
     const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : { now: () => this.overview(), filament: () => this.shelf(), prints: () => this.history(), calc: () => this.calcView() }[this.tab]();
     this.main.innerHTML = `<div class="page"><header>
@@ -583,7 +586,7 @@ class PrintMatePanel extends Base {
   calcView() {
     const s = this.data.settings;
     const printer = this.data.printers[0];
-    return `<form id="calc"><label class="btn go file" style="margin-top:0">📄 ${this.t("pickFile")}<input type="file"></label><br><small>${this.t("fileHint")}</small><p id="calc-err" role="status" style="overflow-wrap:anywhere"></p><div id="model"></div>
+    return `<form id="calc"><label class="btn go file" style="margin-top:0">📄 ${this.t("pickFile")}<input type="file"></label><br><small>${this.t("fileHint")}</small><p id="calc-err" role="status" style="overflow-wrap:anywhere"></p><div id="plates"></div><div id="model"></div>
       <label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], printer ? printer.id : "")}</select></label>
       <div class="lines">${this.useLine(printer ? printer.slots.find(Boolean) || "" : "")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
       <div class="two">${this.field("hours", "", 'inputmode="decimal"')}${this.field("count", 1, 'type="number" min="1" max="10000"')}</div>
@@ -591,13 +594,18 @@ class PrintMatePanel extends Base {
       <div class="card" id="result" style="margin-top:14px"></div>
       <div id="cheap"></div>
       <div id="keep" hidden><button class="btn go" type="button" data-act="save-job">${this.t("saveJob")}</button><br><small>${this.t("saveJobHint")}</small>${this.data.printers.length ? `<br><button class="btn" type="button" data-act="enqueue-file" style="margin-top:10px">🖨️ ${this.t("enqueue")}</button>` : ""}</div></form>
-      ${this.data.jobs.length ? `<h2>${this.t("jobs")}</h2>${this.data.jobs.slice(0, 20).map((j) => `<div class="row" style="flex-wrap:nowrap"><button class="link t" data-act="use-job" data-id="${esc(j.id)}"><b>${esc(j.name)}</b><small>${esc(this.g(j.grams.reduce((a, b) => a + b, 0)))}${j.seconds ? ` · ${esc(this.hours(j.seconds / 3600))}` : ""}</small></button><button class="x" data-act="remove_job" data-id="${esc(j.id)}" aria-label="${this.t("remove")}">✕</button></div>`).join("")}` : ""}`;
+      <div id="jobs">${(this.jobsHtml = this.jobs())}</div>`;
   }
 
-  /** Tegn beregneren forfra, fx når en fil er husket. */
-  redrawCalc() {
-    this.main.innerHTML = "";
-    this.draw();
+  drawJobs() {
+    const place = this.main.querySelector("#jobs");
+    const html = this.jobs();
+    if (html === this.jobsHtml) return;
+    place.innerHTML = this.jobsHtml = html;
+  }
+
+  jobs() {
+    return `${this.data.jobs.length ? `<h2>${this.t("jobs")}</h2>${this.data.jobs.slice(0, 20).map((j) => `<div class="row" style="flex-wrap:nowrap"><button class="link t" data-act="use-job" data-id="${esc(j.id)}"><b>${esc(j.name)}</b><small>${esc(this.g(j.grams.reduce((a, b) => a + b, 0)))}${j.seconds ? ` · ${esc(this.hours(j.seconds / 3600))}` : ""}</small></button><button class="x" data-act="remove_job" data-id="${esc(j.id)}" aria-label="${this.t("remove")}">✕</button></div>`).join("")}` : ""}`;
   }
 
   wireCalc() {
@@ -614,12 +622,18 @@ class PrintMatePanel extends Base {
       const input = e.target;
       const file = input.files[0];
       if (!file) return;
+      form.querySelector("#plates").innerHTML = "";
       place.classList.remove("bad-text");
       place.textContent = say(this.lang, "reading");
       try {
         const found = await readAny(file);
         place.textContent = "";
-        if (form.isConnected) found.model ? this.showModel(found) : this.fill(found);
+        if (!form.isConnected) return;
+        if (found.model) this.showModel(found);
+        else {
+          this.fill(found);
+          this.showPlates(found);
+        }
       } catch (err) {
         const key = `f_${err.message}`;
         place.textContent = say(this.lang, TEXT[key] ? key : "f_format");
@@ -639,6 +653,20 @@ class PrintMatePanel extends Base {
     this.sliced = null;
     this.model = null;
     this.calculate();
+  }
+
+  /** Er der flere plader i filen, kan man regne på dem alle eller på én. Kun én plade ad gangen kan huskes, for det er det, printeren printer. */
+  showPlates({ name, plates, ...all }) {
+    if (!plates) return;
+    const form = this.main.querySelector("#calc");
+    form.querySelector("#keep").hidden = true;
+    form.querySelector("#plates").innerHTML = `<label>${this.t("plate")}<select name="plate">${this.options([["", say(this.lang, "allPlates", { n: plates.length })], ...plates.map((p, i) => [String(i), say(this.lang, "plateNo", { n: p.index })])], "")}</select></label><small>${this.t("plateHint")}</small>`;
+    form.elements.plate.addEventListener("change", (e) => {
+      const p = plates[e.target.value];
+      // Plade 1 hedder det samme som filen, og de andre får nummeret på, som Bambu Studio gør
+      this.fill(p ? { ...p, name: p.index > 1 ? name.replace(/(\.gcode)?\.3mf$/i, "") + `_plate_${p.index}` : name } : { ...all, name });
+      form.querySelector("#keep").hidden = !p;
+    });
   }
 
   /** En model, der ikke er slicet: billede, mål og et skøn. Skønnet kan ikke huskes, for det passer ikke til printerens fil. */
@@ -807,6 +835,7 @@ class PrintMatePanel extends Base {
     else if (act === "use-job") {
       const job = this.data.jobs.find((j) => j.id === id);
       if (!job) return; // slettet på en anden skærm
+      this.main.querySelector("#plates").innerHTML = "";
       this.fill(job);
       this.main.querySelector("#keep").hidden = true;
       scrollTo({ top: 0, behavior: "smooth" });
@@ -817,7 +846,6 @@ class PrintMatePanel extends Base {
     else if (["remove_spool", "remove_printer", "remove_print", "remove_job"].includes(act) && this.armed(el)) {
       this.do(act, { id, back: !!data.back }).then((ok) => {
         if (ok && this.dialog.open) this.dialog.close();
-        else if (ok) setTimeout(() => this.redrawCalc(), 100);
       });
     }
     return true;

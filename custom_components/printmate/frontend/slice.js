@@ -99,14 +99,12 @@ export async function read3mf(file) {
   return parseBambu(new TextDecoder().decode(await info.read()));
 }
 
-/** Den første plade i slice_info.config */
-export function parseBambu(xml) {
-  const plate = (/<plate>([\s\S]*?)<\/plate>/.exec(xml) || [])[1];
-  if (!plate) throw new Error("unsliced");
-  const attr = (tag, name) => (new RegExp(`\\b${name}="([^"]*)"`).exec(tag) || [])[1];
+const attr = (tag, name) => (new RegExp(`\\b${name}="([^"]*)"`).exec(tag) || [])[1];
+
+function readPlate(xml) {
   const grams = [];
   const materials = [];
-  for (const [tag] of plate.matchAll(/<filament\b[^>]*>/g)) {
+  for (const [tag] of xml.matchAll(/<filament\b[^>]*>/g)) {
     const slot = Math.min(31, Math.max(0, (parseInt(attr(tag, "id"), 10) || grams.length + 1) - 1));
     while (grams.length <= slot) {
       grams.push(0);
@@ -115,8 +113,26 @@ export function parseBambu(xml) {
     grams[slot] = parseFloat(attr(tag, "used_g")) || 0;
     materials[slot] = attr(tag, "type") || "";
   }
-  const time = (/key="prediction" value="(\d+)"/.exec(plate) || [])[1];
-  return { grams, materials, seconds: +(time || 0) };
+  const get = (key) => +((new RegExp(`key="${key}" value="(\\d+)"`).exec(xml) || [])[1] || 0);
+  return { grams, materials, seconds: get("prediction"), index: get("index") };
+}
+
+/** Alle plader i slice_info.config lagt sammen. Er der flere, er de også med hver for sig i `plates`. */
+export function parseBambu(xml) {
+  const all = [...xml.matchAll(/<plate>([\s\S]*?)<\/plate>/g)].map(([, inner], i) => {
+    const p = readPlate(inner);
+    return { ...p, index: p.index || i + 1 };
+  });
+  if (!all.length) throw new Error("unsliced");
+  const plates = all.filter((p) => p.grams.some(Boolean));
+  const size = Math.max(0, ...plates.map((p) => p.grams.length));
+  const slots = Array.from({ length: size }, (_, i) => i);
+  const out = {
+    grams: slots.map((i) => Math.round(plates.reduce((n, p) => n + (p.grams[i] || 0), 0) * 100) / 100),
+    materials: slots.map((i) => (plates.find((p) => p.materials[i]) || { materials: [] }).materials[i] || ""),
+    seconds: plates.reduce((n, p) => n + p.seconds, 0),
+  };
+  return plates.length > 1 ? { ...out, plates } : out;
 }
 
 /** Alle slags filer. Kaster en fejl, når der ikke er noget forbrug i. */
