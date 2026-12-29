@@ -805,7 +805,9 @@ class PrintMatePanel extends Base {
     else if (act === "shop") this.do("shop", { id }).then((ok) => ok && this.toast(say(this.lang, "shopped")));
     else if (act === "remember") this.remember();
     else if (act === "use-job") {
-      this.fill(this.data.jobs.find((j) => j.id === id));
+      const job = this.data.jobs.find((j) => j.id === id);
+      if (!job) return; // slettet på en anden skærm
+      this.fill(job);
       this.main.querySelector("#keep").hidden = true;
       scrollTo({ top: 0, behavior: "smooth" });
     } else if (act === "test") this.test(el);
