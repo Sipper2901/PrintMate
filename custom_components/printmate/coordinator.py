@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -334,7 +335,8 @@ class PrintMate:
         rows = {r["id"]: r for r in self.setup() if not r["done"] and r["id"] in ids}
         for printer in self.find():
             if f"printer:{printer['device']}" in rows:
-                self.book.save_printer({**printer, "tell": True})
+                with suppress(BookError):  # der er ikke plads til flere, men resten skal med
+                    self.book.save_printer({**printer, "tell": True})
         if "price" in rows:
             self.book.set_settings({"price": self._price_sensor()})
         if "phones" in rows:
