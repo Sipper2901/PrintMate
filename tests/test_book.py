@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.printmate.book import Book, BookError, clean_name, grams, total
+from custom_components.printmate.fields import plain
 
 DK = ZoneInfo("Europe/Copenhagen")
 NOW = datetime(2026, 12, 28, 12, tzinfo=UTC)
@@ -407,3 +408,12 @@ def test_uret_bliver_stillet_tilbage_midt_i_et_print() -> None:
         at = NOW - timedelta(hours=1) + MINUTE * back
         book.follow(key, {"watts": book.measure(key, 200, False, at)}, at)
     assert book.printers[key]["run"]["kwh"] == pytest.approx(0.2 * 2 / 60)
+
+
+def test_beløb_med_tusinder() -> None:
+    for written, meant in (
+        ("1.500", "1500"), ("12.500,75", "12500,75"), ("1,250.50", "1250.50"), ("1 5,5", "15,5"),
+        ("1.50", "1.50"), ("0.125", "0.125"), ("1,500", "1500"), ("1500", "1500"), (1.234, 1.234),
+        ("", ""), (None, None), ("x", "x"),
+    ):  # fmt: skip
+        assert plain(written) == meant, written

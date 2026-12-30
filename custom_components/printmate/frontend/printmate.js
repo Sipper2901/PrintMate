@@ -543,7 +543,7 @@ class PrintMatePanel extends Page {
       ${this.field("name", s.name, 'maxlength="80" required')}
       <div class="two"><label>${this.t("material")}<select name="material">${this.options(kinds, s.material || last.material || "PLA")}</select></label><label>${this.t("color")}<input type="color" name="color" value="${esc(s.color || "#d33f3f")}"></label></div>
       <div class="two">${this.field("spoolPrice", s.price ?? last.price ?? "", 'inputmode="decimal"')}${this.field("net", s.net ?? last.net ?? 1000, 'inputmode="decimal"')}</div>
-      <div class="two">${this.field("leftNow", s.left ?? last.net ?? 1000, 'inputmode="decimal"')}${isNew ? this.field("more", 1, 'type="number" min="1" max="50"') : this.field("low", s.low, 'inputmode="decimal"')}</div>
+      <div class="two">${this.field("leftNow", Math.round((s.left ?? last.net ?? 1000) * 10) / 10, 'inputmode="decimal"')}${isNew ? this.field("more", 1, 'type="number" min="1" max="50"') : this.field("low", s.low, 'inputmode="decimal"')}</div>
       <details><summary>⚖️ ${this.t("weigh")}</summary><div class="two">${this.field("gross", "", 'inputmode="decimal"')}${this.field("emptyWeight", 200, 'inputmode="decimal"')}</div><small>${this.t("weighHint")}</small></details>
       <details><summary>${this.t("advanced")}</summary>${this.field("brand", s.brand ?? last.brand ?? "", 'maxlength="80"')}${isNew ? this.field("low", 100, 'inputmode="decimal"') : ""}
         <div class="two">${this.field("density", s.density ?? "", 'inputmode="decimal"')}${this.field("diameter", s.diameter ?? last.diameter ?? 1.75, 'inputmode="decimal"')}</div>

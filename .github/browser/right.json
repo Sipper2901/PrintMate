@@ -31,6 +31,14 @@
     {"action": "wait", "data": {"name": "Vase", "at": "$soon"}},
     {"action": "stop_wait", "data": {"id": "$waiting"}},
     {"service": "add_print", "data": {"spool": "$spools", "grams": "$n", "hours": 1}},
-    {"service": "get_spools", "data": {}, "answer": true}
+    {"service": "get_spools", "data": {}, "answer": true},
+    {"action": "part", "data": {"part": {"name": "0,4 mm", "printer": "$printers", "kind": "nozzle", "hours": "$n", "limit": 50, "on": true, "swap": true}}},
+    {"action": "fresh_part", "data": {"id": "$parts"}},
+    {"action": "remove_part", "data": {"id": "$parts"}},
+    {"action": "order", "data": {"order": {"name": "$[Krog|Vase]", "who": "Nabo", "count": 2, "price": "1.500", "due": "$day"}}},
+    {"action": "order_state", "data": {"id": "$orders", "state": "$[new|printed|delivered]"}},
+    {"action": "order_paid", "data": {"id": "$orders", "paid": true}},
+    {"action": "remove_order", "data": {"id": "$orders"}},
+    {"action": "remove_job", "data": {"id": "$jobs"}}
   ]
 }

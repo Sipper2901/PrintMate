@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any
 
-from .fields import ROW_ID, BookError, date_of, new_id, number_of, text_of, total
+from .fields import ROW_ID, BookError, date_of, new_id, number_of, plain, text_of, total
 
 MAX_ORDERS = 500
 OLD = 50  # så mange færdige kommer med på skærmen
@@ -37,7 +37,7 @@ class Orders:
         if not name:
             raise BookError("name")
         due = date_of(raw.get("due"))
-        price = number_of(raw.get("price"), 0, 1_000_000)
+        price = number_of(plain(raw.get("price")), 0, 1_000_000)
         count = int(number_of(raw.get("count"), 1, 10_000) or 1)
         if not key:
             self._make_room()
