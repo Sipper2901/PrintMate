@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import copies, hub, mates, post, printers, problems
+from . import copies, hub, mates, photos, post, printers, problems
 from .book import DRY, ENTITIES, HELPERS, Book, BookError, clean_name, total
 from .const import BACKUP, DOMAIN, EVENT_DONE, PANEL_URL, SIGNAL, STORAGE_KEY, STORAGE_VERSION
 from .speak import Speak, listed
@@ -128,6 +128,7 @@ class PrintMate:
         self.entry = entry
         self.book = Book()
         self.regrets = Undo(lambda: self.book, ("spools", "printers", "prints", "jobs", "queue"))
+        self.photos = photos.Photos(hass)
         self.seen: Book | None = None  # en backup, der er set, men ikke valgt endnu
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._watched: set[str] = set()
@@ -143,6 +144,7 @@ class PrintMate:
     async def load(self) -> None:
         self.book = Book(await self.store.async_load())
         self.book.back(self.now)
+        await self.photos.tidy(self.book.photos(), start=True)
         self.watch()
         self.entry.async_on_unload(self._unwatch)
         self.entry.async_on_unload(async_track_time_change(self.hass, self._minute, second=0))
@@ -727,6 +729,8 @@ class PrintMate:
                 if short := self.book.short(key):
                     run["warned"] = True
                     await self._warn(key, short)
+        if self.now.minute == 7:
+            await self.photos.tidy(self.book.photos())
         if ready := self.book.ready(self.now):
             await self.changed()
             for row in ready:
@@ -775,7 +779,19 @@ class PrintMate:
             title = self.say(row["outcome"], name=name)
             level = "now" if row["outcome"] == "failed" else "normal"
             await self._push(title, text, f"printmate-{key}", level, **self._help(key))
+        if printer and self.book.settings["photos"] and self._photo(printer):
+            # Kameraet kan være langsomt, og beskeden skal ikke vente på det
+            work = self._snap(row["id"], printer["camera"])
+            self.entry.async_create_background_task(self.hass, work, "printmate foto")
         await self.tell_low()
+
+    async def _snap(self, key: str, camera: str) -> None:
+        """Gem et billede af det færdige print."""
+        photo = await self.photos.take(camera)
+        with suppress(BookError):  # printet er slettet imens
+            if photo and not self.book.find_print(key).get("photo"):
+                self.book.set_photo(key, photo)
+                await self.changed()
 
     async def tell_low(self) -> None:
         # Kopier, for en rulle kan blive fjernet, mens en besked bliver sendt
@@ -851,7 +867,8 @@ class PrintMate:
 
     async def save_backup(self) -> Path:
         """Til den samlede backup af alle Mate-apps."""
-        return await copies.save(self.hass, DOMAIN, BACKUP, self.book.dump())
+        files = {p: self.photos.path(p) for p in self.book.photos()}
+        return await copies.save(self.hass, DOMAIN, BACKUP, self.book.dump(), files)
 
     async def _open_backup(self, path: Path) -> Book:
         data = await copies.load(self.hass, path, DOMAIN, BACKUP)
@@ -866,6 +883,10 @@ class PrintMate:
 
     async def use_backup(self, path: Path) -> bool:
         self.seen = await self._open_backup(path)
+        if path.suffix == ".zip":
+            wanted = {p: self.photos.path(p) for p in self.seen.photos()}
+            good = photos.picture_type
+            await copies.unpack(self.hass, path, wanted, photos.MAX_PHOTO, good)
         await self.use_import(True)
         return True
 
@@ -873,6 +894,10 @@ class PrintMate:
         """Hent den backup, der lige er set."""
         if self.seen is None:
             raise BookError("gone")
+        here = await self.photos.here(self.seen.photos())
+        for row in self.seen.prints:  # et billede, der mangler, skal ikke stå der
+            if row.get("photo") not in here:
+                row.pop("photo", None)
         if replace:
             self.seen.go_on(self.book)
             self.book = self.seen

@@ -1,6 +1,7 @@
 """PrintMate i Home Assistant."""
 
 import json
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -164,6 +165,58 @@ async def test_med_i_den_samlede_backup(hass, entry, tmp_path) -> None:
     assert seen["apps"][0]["state"] == "ok" and "1 ruller" in seen["apps"][0]["text"]
     assert len(await menu.restore(["printmate"], True)) == 2
     assert json.loads(json.dumps(mate.book.dump())) == before
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+
+
+async def test_billede_af_det_faerdige_print(
+    hass, entry, hass_client, hass_client_no_auth, hass_ws_client, tmp_path
+) -> None:
+    mate, menu = entry.runtime_data, hass.data["mates_hub"]
+    mate.photos.folder = tmp_path / "printmate"
+    ws, http = await hass_ws_client(hass), await hass_client()
+    key = mate.book.save_printer({"name": "P1S", "status": "sensor.p", "camera": "camera.p"})
+    hass.states.async_set("camera.p", "idle")
+    seen = SimpleNamespace(content=PNG)
+    with patch("homeassistant.components.camera.async_get_image", return_value=seen):
+        for state in ("printing", "finished"):
+            hass.states.async_set("sensor.p", state)
+            await mate._look(key)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    row = mate.book.prints[-1]
+    page = await http.get(f"/api/printmate/photo/{row['photo']}")
+    assert page.status == 200 and await page.read() == PNG
+    assert page.headers["Content-Type"] == "image/png"
+    stranger = await hass_client_no_auth()
+    assert (await stranger.get(f"/api/printmate/photo/{row['photo']}")).status == 401
+    assert (await http.get("/api/printmate/photo/..%2fsecrets.yaml")).status in (400, 404)
+    # Selv: sæt et andet på, og fortryd at det blev slettet
+    up = f"/api/printmate/photo?print={row['id']}"
+    assert (await http.post(up, data=b"<html>")).status == 415
+    assert (await http.post("/api/printmate/photo?print=nej", data=PNG)).status == 400
+    assert (await http.post(up, data=PNG)).status == 200
+    mine = row["photo"]
+    undo = (await ask(ws, "remove_photo", {"id": row["id"]}))["result"]["undo"]
+    await mate.photos.tidy(mate.book.photos())
+    assert await mate.undo(undo) and mate.book.photos() == {mine}
+    await mate.photos.tidy(mate.book.photos())
+    await mate.photos.tidy(mate.book.photos())
+    assert [f.name for f in mate.photos.folder.iterdir()] == [mine]
+    # Med i den samlede backup, og tilbage igen
+    await menu.backup()
+    mate.photos.path(mine).unlink()
+    mate.book.prints = []
+    await menu.look(menu.made[0])
+    await menu.restore(["printmate"], True)
+    assert await mate.photos.read(mine) == PNG and mate.book.photos() == {mine}
+
+
+async def test_et_kamera_der_ikke_svarer(hass, entry, tmp_path) -> None:
+    mate = entry.runtime_data
+    mate.photos.folder = tmp_path / "printmate"
+    assert await mate.photos.take("camera.findes_ikke") == ""
+    assert await mate.photos.take("image.findes_ikke") == ""
 
 
 async def test_det_der_er_galt_staar_under_reparationer(hass, entry) -> None:

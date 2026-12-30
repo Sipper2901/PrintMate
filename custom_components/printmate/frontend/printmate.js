@@ -93,6 +93,11 @@ details[open] > summary::before { content: "▾"; }
 .dot { flex: none; display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--primary-text-color, #222) 45%, transparent); vertical-align: -4px; }
 .slots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .slots button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border-radius: 22px; border: 1px solid var(--line); background: none; text-align: left; }
+.score { margin-top: 12px; }
+.score > div:first-child { display: flex; justify-content: space-between; gap: 10px; }
+.score .bar { margin-top: 4px; }
+.score .bar i { background: #c0392b; }
+.photo { display: block; width: 100%; min-height: 80px; margin-top: 14px; border-radius: 14px; background: var(--pm-soft); }
 .warn { color: color-mix(in srgb, #b35c00 62%, var(--primary-text-color, #222)); font-weight: 600; }
 .bad-text { color: color-mix(in srgb, #b3261e 62%, var(--primary-text-color, #222)); }
 .line { display: grid; grid-template-columns: 1fr 100px 44px; gap: 8px; align-items: end; }
@@ -109,6 +114,23 @@ input[type=color] { padding: 4px !important; }
 ha-card { padding: 14px; }
 ha-card .row { border: 0; padding: 8px 0; margin: 0; border-radius: 0; }
 `;
+
+/** Et stort foto gøres mindre, før det bliver sendt. */
+async function shrink(file) {
+  if (file.size < 600000) return file;
+  try {
+    const image = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    const small = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85));
+    return small && small.size < file.size ? small : file;
+  } catch {
+    return file; // kan billedet ikke tegnes, sendes det, som det er
+  }
+}
 
 /** Fælles for siden og kortet: forbindelsen, teksterne og knapperne. */
 class Base extends HTMLElement {
@@ -528,13 +550,24 @@ class PrintMatePanel extends Base {
 
   history() {
     const { prints } = this.data;
-    return `<div class="acts" style="margin:0 0 12px"><button class="btn go" data-act="new-print">＋ ${this.t("addPrint")}</button></div>${prints.map((p) => {
+    return `<div class="acts" style="margin:0 0 12px"><button class="btn go" data-act="new-print">＋ ${this.t("addPrint")}</button></div>${this.statsView()}${prints.map((p) => {
       const hours = (new Date(p.end) - new Date(p.start)) / 36e5;
       const sum = p.use.reduce((n, u) => n + u.grams, 0);
-      return `<button class="card link" style="display:block;width:100%;padding:14px;border:1px solid var(--line);background:var(--card)" data-act="edit-print" data-id="${esc(p.id)}"><div class="top"><div class="t"><b>${p.outcome === "failed" ? "❌ " : ""}${esc(p.name || say(this.lang, "unnamed"))}</b><small>${esc([this.time(p.start), p.printer_name, this.hours(hours)].filter(Boolean).join(" · "))}</small></div><b>${esc(this.money(p.cost))}</b></div>
+      return `<button class="card link" style="display:block;width:100%;padding:14px;border:1px solid var(--line);background:var(--card)" data-act="edit-print" data-id="${esc(p.id)}"><div class="top"><div class="t"><b>${p.outcome === "failed" ? "❌ " : ""}${p.photo ? "📷 " : ""}${esc(p.name || say(this.lang, "unnamed"))}</b><small>${esc([this.time(p.start), p.printer_name, this.hours(hours)].filter(Boolean).join(" · "))}</small></div><b>${esc(this.money(p.cost))}</b></div>
         <div style="margin-top:8px">${p.use.map((u) => `${this.dot(u)} ${esc(u.name || say(this.lang, "noSpool"))} ${esc(this.g(u.grams))}`).join(" &nbsp; ") || `<span class="warn">${this.t("missing")}</span>`}</div>
         <small>${this.t("split", { filament: this.money(p.use.reduce((n, u) => n + u.cost, 0)), power: `${this.money(p.power)}${p.measured || !p.power ? "" : ` (${say(this.lang, "guessed")})`}`, wear: this.money(p.wear) })}${sum && p.use.length > 1 ? ` · ${esc(this.g(sum))}` : ""}</small></button>`;
     }).join("") || `<div class="empty">${this.t("noPrints")}</div>`}`;
+  }
+
+  /** Hvor tit det går galt, for hvert materiale og hver printer. */
+  statsView() {
+    const { materials, printers } = this.data.stats;
+    if (!materials.length && !printers.length) return "";
+    const list = (rows) => rows.map((r) => {
+      const share = Math.round((r.failed / r.runs) * 100);
+      return `<div class="score"><div><b>${esc(r.name)}</b><span>${this.t(r.runs === 1 ? "stRun" : "stRuns", { n: r.runs })}</span></div><div class="bar" role="img" aria-label="${this.t("stFailed", { n: r.failed, share })}"><i style="width:${share}%"></i></div><small>${r.failed ? `${this.t("stFailed", { n: r.failed, share })}${r.grams ? ` · ${this.t("stLost", { grams: this.g(r.grams), cost: this.money(r.lost) })}` : ""}` : this.t("stGood")}</small></div>`;
+    }).join("");
+    return `<details class="card" style="padding:4px 14px 10px" ${this.statsOpen ? "open" : ""}><summary data-act="stats">📊 ${this.t("stats")}</summary>${materials.length ? `<h3>${this.t("material")}</h3>${list(materials)}` : ""}${printers.length > 1 ? `<h3>${this.t("printer")}</h3>${list(printers)}` : ""}</details>`;
   }
 
   hours(n) {
@@ -570,8 +603,9 @@ class PrintMatePanel extends Base {
       ${isNew ? `<label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], first)}</select></label><div class="two">${this.field("started", local(Date.now()), 'type="datetime-local" required')}${this.field("hours", "", 'inputmode="decimal"')}</div>` : ""}
       <label>${this.t("outcome")}<select name="outcome">${this.options([["done", say(this.lang, "done")], ["failed", say(this.lang, "failed")]], p.outcome || "done")}</select></label>
       <h3>${this.t("usedFilament")}</h3><div class="lines">${use.map((u) => this.useLine(u.spool, u.grams, u.name)).join("")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
-      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div>
-      ${isNew ? "" : `<div class="acts"><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}" data-back="1">${this.t("removeBack")}</button><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}">${this.t("removeKeep")}</button></div>`}</form>`);
+      ${isNew ? "" : `<div id="photo"></div>`}<p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div>
+      ${isNew ? "" : `<div class="acts"><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}" data-back="1">${this.t("removeBack")}</button><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}">${this.t("removeKeep")}</button></div>`}</form>`, isNew ? null : () => this.drawPhoto(p.id));
+    if (!isNew) this.drawPhoto(p.id);
     if (isNew) {
       // Printet er lige blevet færdigt, indtil man selv vælger en anden start
       const { started, hours } = this.dialog.querySelector("form").elements;
@@ -594,6 +628,42 @@ class PrintMatePanel extends Base {
       if (ok) this.dialog.close();
       return undefined;
     };
+  }
+
+  /** Billedet af printet. Linket er underskrevet og virker kun kort. */
+  async drawPhoto(id) {
+    const place = this.dialog.querySelector("#photo"), p = this.data.prints.find((x) => x.id === id);
+    if (!place || !p || place.dataset.photo === (p.photo || "")) return; // det samme som før
+    place.dataset.photo = p.photo || "";
+    place.innerHTML = `${p.photo ? `<img class="photo" alt="${esc(p.name || say(this.lang, "unnamed"))}">` : ""}<div class="acts"><label class="btn file">📷 ${this.t(p.photo ? "newPhoto" : "addPhoto")}<input type="file" accept="image/jpeg,image/png,image/webp"></label>${p.photo ? `<button class="btn bad" type="button" data-act="remove_photo" data-id="${esc(id)}">${this.t("dropPhoto")}</button>` : ""}</div>`;
+    place.querySelector("input").addEventListener("change", (e) => this.sendPhoto(id, e.target));
+    if (!p.photo) return;
+    const img = place.querySelector("img");
+    try {
+      const { path } = await this._hass.callWS({ type: "auth/sign_path", path: `/api/printmate/photo/${p.photo}`, expires: 60 });
+      img.src = this._hass.hassUrl ? this._hass.hassUrl(path) : path;
+    } catch {
+      img.hidden = true;
+    }
+  }
+
+  async sendPhoto(id, input) {
+    const file = input.files[0];
+    if (!file) return;
+    input.disabled = true;
+    this.note("sending");
+    let answer = null;
+    try {
+      answer = await this._hass.fetchWithAuth(`/api/printmate/photo?print=${encodeURIComponent(id)}`, { method: "POST", body: await shrink(file) });
+    } catch {
+      // siges herunder
+    }
+    if (!input.isConnected) return;
+    input.disabled = false;
+    input.value = "";
+    if (answer && answer.ok) return this.note("");
+    const found = answer ? await answer.json().catch(() => ({})) : {};
+    this.note(TEXT[`e_${found.message}`] ? `e_${found.message}` : "e_failed");
   }
 
   // --- beregneren ---
@@ -832,6 +902,10 @@ class PrintMatePanel extends Base {
     else if (act === "new-spool") this.spoolForm({});
     else if (act === "edit-spool") this.spoolForm(this.spool(id));
     else if (act === "new-print") this.printForm({});
+    else if (act === "stats") this.statsOpen = !this.statsOpen; // så den bliver åben, når der tegnes igen
+    else if (act === "remove_photo") {
+      if (this.armed(el)) this.do(act, { id });
+    }
     else if (act === "edit-print") this.printForm(this.data.prints.find((p) => p.id === id));
     else if (act === "add-line") el.closest("form").querySelector(".lines").insertAdjacentHTML("beforeend", this.useLine());
     else if (act === "drop-line") {
@@ -1013,6 +1087,7 @@ class PrintMatePanel extends Base {
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
       ${this.data.can_shop ? `<input type="hidden" name="has_shop" value="1"><label class="check"><input type="checkbox" name="auto_shop" ${s.auto_shop ? "checked" : ""}>${this.t("autoShop")}</label>` : ""}
       <label class="check"><input type="checkbox" name="dry" ${s.dry ? "checked" : ""}>${this.t("dryTell")}</label>
+      <label class="check"><input type="checkbox" name="photos" ${s.photos ? "checked" : ""}>${this.t("photos")}</label><small>${this.t("photosHint")}</small>
       <label class="check"><input type="checkbox" name="voice" ${s.voice ? "checked" : ""}>${this.t("voice")}</label><small>${this.t("voiceHint")}</small>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>
       <h3>${this.t("backup")}</h3><button class="btn" data-act="backup">💾 ${this.t("backupOpen")}</button>`);
@@ -1022,7 +1097,7 @@ class PrintMatePanel extends Base {
   }
 
   saveSettings(data) {
-    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), phones: data.getAll("phone"), voice: data.has("voice"), dry: data.has("dry"), ...(data.has("has_shop") && { auto_shop: data.has("auto_shop") }) } });
+    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), phones: data.getAll("phone"), voice: data.has("voice"), photos: data.has("photos"), dry: data.has("dry"), ...(data.has("has_shop") && { auto_shop: data.has("auto_shop") }) } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */
