@@ -93,6 +93,7 @@ details[open] > summary::before { content: "▾"; }
 .dot { flex: none; display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--primary-text-color, #222) 45%, transparent); vertical-align: -4px; }
 .slots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .slots button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border-radius: 22px; border: 1px solid var(--line); background: none; text-align: left; }
+.acts .file { margin-top: 0; }
 .score { margin-top: 12px; }
 .score > div:first-child { display: flex; justify-content: space-between; gap: 10px; }
 .score .bar { margin-top: 4px; }

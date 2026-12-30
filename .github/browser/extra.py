@@ -1,0 +1,64 @@
+"""Billedet af et print fra ende til anden, som man selv ville. Med SHOTS=mappe gemmes skærme."""
+
+from __future__ import annotations
+
+import base64
+import os
+from typing import Any
+
+import __main__ as main
+
+PIXEL = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+async def run(first: Any, house: Any, base: str) -> None:
+    bad: list[str] = []
+    page = await main.new_page(first.context.browser, house, 390, "billede", bad, [])
+
+    async def do(action: str, **data: Any) -> Any:
+        return await house.ask({"type": "printmate/do", "action": action, "data": data})
+
+    async def shot(name: str) -> None:
+        if folder := os.environ.get("SHOTS"):
+            await page.wait_for_timeout(400)
+            await page.screenshot(path=f"{folder}/{name}.png")
+
+    spool = {"name": "Prøverulle", "material": "TPU", "price": 200, "net": 1000}
+    rolls = [(await do("spool", spool=s))["id"] for s in (spool, {**spool, "material": "PETG"})]
+    printer = (await do("printer", printer={"name": "Prøveprinter"}))["id"]
+    for roll, outcome in ((0, "failed"), (0, "done"), (0, "done"), (1, "done")):
+        row = {"printer": printer, "name": "Prøveprint", "outcome": outcome,
+               "start": "2026-01-10T10:00:00+00:00", "end": "2026-01-10T12:00:00+00:00",
+               "use": [{"spool": rolls[roll], "grams": 50}]}  # fmt: skip
+        await do("add_print", print=row)
+
+    await page.goto(f"{base}/printmate", timeout=90000)
+    await page.locator("[data-act=tab][data-id=prints]").click(timeout=60000)
+    await page.locator("summary[data-act=stats]").click()
+    await page.locator(".score", has_text="TPU").get_by_text("33").first.wait_for()
+    await shot("statistik")
+
+    await page.locator("[data-act=edit-print]", has_text="Prøveprint").first.click()
+    file = page.locator("dialog[open] #photo input[type=file]")
+    await file.set_input_files({"name": "x.jpg", "mimeType": "image/jpeg", "buffer": b"no"})
+    await page.locator("dialog[open] .err", has_text="5 MB").wait_for()
+    await file.set_input_files({"name": "x.png", "mimeType": "image/png", "buffer": PIXEL})
+    picture = page.locator("dialog[open] img.photo")
+    await picture.wait_for()
+    await page.wait_for_function(
+        """() => { const seek = (root) => root.querySelector("img.photo")
+            || [...root.querySelectorAll("*")]
+            .map((x) => x.shadowRoot && seek(x.shadowRoot)).find(Boolean);
+          return seek(document)?.naturalWidth === 1; }"""
+    )
+    await shot("printbillede")
+    drop = page.locator("dialog[open] [data-act=remove_photo]")
+    await drop.click()
+    await drop.click()  # der skal trykkes to gange
+    await picture.wait_for(state="detached")
+    # Browseren skriver selv, at det forkerte billede blev afvist. Andet må der ikke være
+    assert all("415" in line for line in bad), bad
+    await page.close()
+    print("Billedet af et print virker", flush=True)
