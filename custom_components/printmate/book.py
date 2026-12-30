@@ -874,6 +874,8 @@ class Book(Orders):
             raise BookError("full")
         if len(self.printers) + len(printers) > MAX_PRINTERS:
             raise BookError("full")
+        orders = self.new_orders(other)  # før noget bliver ændret: enten alt eller intet
+        self.orders = {**self.orders, **orders}
         self.spools = {**self.spools, **spools}
         # En rulle, der allerede sidder et sted, bliver der
         taken = {s for p in self.printers.values() for s in p["slots"] if s}
@@ -883,7 +885,6 @@ class Book(Orders):
         self.jobs = {**other.jobs, **self.jobs}
         waits = {r["id"] for r in self.queue}
         self.queue += [r for r in other.queue if r["id"] not in waits][: MAX_QUEUE - len(waits)]
-        self.add_orders(other.orders)
         known = {r["id"] for r in self.waiting}
         rows = [*self.waiting, *(r for r in other.waiting if r["id"] not in known)]
         self.waiting = sorted(rows[:MAX_WAIT], key=lambda r: r["at"])

@@ -59,9 +59,17 @@ def test_kun_det_rigtige_bliver_gemt(monkeypatch) -> None:
         book.save_order(VASE, DAY)
     other = Book()
     other.save_order(VASE, DAY)
+    other.save_spool({"name": "Rød", "price": 100, "net": 1000})
     with pytest.raises(BookError, match="full"):
         book.add_missing(other)
-    assert len(book.orders) == 1
+    assert len(book.orders) == 1 and not book.spools  # enten alt eller intet
+    book.order_state(key, "delivered")
+    book.order_paid(key, True, DAY)
+    with pytest.raises(BookError, match="number"):
+        book.save_order({**VASE, "count": 0}, DAY)
+    assert key in book.orders  # en fejl må ikke smide den gamle ud
+    new = book.save_order(VASE, DAY)
+    assert list(book.orders) == [new] and new != key
 
 
 def test_backup() -> None:

@@ -32,18 +32,19 @@ class Orders:
     def save_order(self, raw: Mapping[str, Any], today: date) -> str:
         key = str(raw.get("id") or "")
         old = self.order(key) if key else {}
-        if not key and len(self.orders) >= MAX_ORDERS:
-            raise BookError("full")
         name = text_of(raw.get("name"), 200)
         if not name:
             raise BookError("name")
         due = date_of(raw.get("due"))
         price = number_of(raw.get("price"), 0, 1_000_000)
+        count = int(number_of(raw.get("count"), 1, 10_000) or 1)
+        if not key:
+            self._make_room()
         key = key or new_id()
         self.orders[key] = {
             "name": name,
             "who": text_of(raw.get("who")),
-            "count": int(number_of(raw.get("count"), 1, 10_000) or 1),
+            "count": count,
             "price": None if price is None else round(price, 2),  # for det hele
             "due": due,
             "note": str(raw.get("note") or "").strip()[:500].strip(),
@@ -53,6 +54,15 @@ class Orders:
             "told": bool(old.get("told")) and due == old.get("due"),
         }
         return key
+
+    def _make_room(self) -> None:
+        """Er der fyldt op, ryger den ældste, der er afleveret og betalt."""
+        if len(self.orders) < MAX_ORDERS:
+            return
+        done = [key for key, order in self.orders.items() if is_done(order)]
+        if not done:
+            raise BookError("full")
+        del self.orders[min(done, key=lambda k: self.orders[k]["made"])]
 
     def order_state(self, key: str, state: str) -> None:
         if state not in STATES:
@@ -102,6 +112,8 @@ class Orders:
     # --- backup ----------------------------------------------------------------------------
 
     def restore_orders(self, rows: Mapping[str, Any]) -> None:
+        if len(rows) > MAX_ORDERS:
+            raise BookError("backup")
         for key, raw in rows.items():
             made = date_of(raw["made"])
             if not ROW_ID.match(key) or not made or raw["state"] not in STATES:
@@ -110,8 +122,9 @@ class Orders:
             new.update(state=raw["state"], paid=date_of(raw["paid"]), told=raw["told"] is True)
             self.orders[key] = new
 
-    def add_orders(self, other: Mapping[str, dict[str, Any]]) -> None:
-        new = {k: o for k, o in other.items() if k not in self.orders}
+    def new_orders(self, other: Orders) -> dict[str, dict[str, Any]]:
+        """Dem fra en backup, der ikke er her. Er der ikke plads, må intet blive hentet."""
+        new = {k: o for k, o in other.orders.items() if k not in self.orders}
         if len(self.orders) + len(new) > MAX_ORDERS:
             raise BookError("full")
-        self.orders = {**self.orders, **new}
+        return new
