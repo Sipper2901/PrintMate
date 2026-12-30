@@ -49,7 +49,11 @@ The amount of filament used comes from the first of these that exists:
 2. The printer's own sensor. Bambu Lab and Klipper have one. Many others don't.
 3. You. PrintMate shows the print under *Filament missing*, and you enter the grams.
 
+Open a spool under **Filament**. **Print again with the remainder** shows up to ten successful single-spool prints using the same material and diameter with a 10% margin. Check the actual weight and slicer estimate before starting.
+
 ## ✨ All Mate apps in one
+
+Open **✨ → Customize home** to choose favorites, large text, simple view, today’s schedule and monthly savings. These settings apply across updated Mate apps for your account in this browser. Simple view puts remaining shortcuts under **All tools**. Use **Reset layout** to return to defaults.
 
 Tap ✨ at the top. The menu is the same in all seven apps and only shows what your apps can use.
 

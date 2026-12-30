@@ -1,7 +1,7 @@
 // PrintMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
 import { dress, follow, lookCss, lookTitle, openLook, wear } from "./look.js";
 import { hubTitle, offerUndo, openHub } from "./hub.js";
-import { averageWatts, price } from "./calc.js";
+import { averageWatts, price, reprints } from "./calc.js";
 import { estimate, paint, readAny } from "./model.js";
 import { withLabels } from "./labels.js";
 import { withOrders } from "./orders.js";
@@ -543,12 +543,14 @@ class PrintMatePanel extends Page {
     if (!s) return;
     const isNew = !s.id;
     const last = isNew && this.data.spools.length ? this.data.spools[this.data.spools.length - 1] : {};
+    const fits = isNew ? [] : reprints(s, this.data.spools, this.data.prints);
     const kinds = Object.keys(DENSITY).map((k) => [k, k === "Other" ? say(this.lang, "other_material") : k]);
     this.open(`${this.head(this.t(isNew ? "addSpool" : "editSpool"))}<form>
       ${this.field("name", s.name, 'maxlength="80" required')}
       <div class="two"><label>${this.t("material")}<select name="material">${this.options(kinds, s.material || last.material || "PLA")}</select></label><label>${this.t("color")}<input type="color" name="color" value="${esc(s.color || "#d33f3f")}"></label></div>
       <div class="two">${this.field("spoolPrice", s.price ?? last.price ?? "", 'inputmode="decimal"')}${this.field("net", s.net ?? last.net ?? 1000, 'inputmode="decimal"')}</div>
       <div class="two">${this.field("leftNow", Math.round((s.left ?? last.net ?? 1000) * 10) / 10, 'inputmode="decimal"')}${isNew ? this.field("more", 1, 'type="number" min="1" max="50"') : this.field("low", s.low, 'inputmode="decimal"')}</div>
+      ${fits.length ? `<details><summary>🧵 ${this.t("fits")}</summary><p class="sub">${this.t("fitsHint")}</p><ul>${fits.map(([name, grams]) => `<li>${esc(name)} · ${this.num(grams, 1)} g</li>`).join("")}</ul></details>` : ""}
       <details><summary>⚖️ ${this.t("weigh")}</summary><div class="two">${this.field("gross", "", 'inputmode="decimal"')}${this.field("emptyWeight", 200, 'inputmode="decimal"')}</div><small>${this.t("weighHint")}</small></details>
       <details><summary>${this.t("advanced")}</summary>${this.field("brand", s.brand ?? last.brand ?? "", 'maxlength="80"')}${isNew ? this.field("low", 100, 'inputmode="decimal"') : ""}
         <div class="two">${this.field("density", s.density ?? "", 'inputmode="decimal"')}${this.field("diameter", s.diameter ?? last.diameter ?? 1.75, 'inputmode="decimal"')}</div>

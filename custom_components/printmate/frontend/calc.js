@@ -21,3 +21,19 @@ export function averageWatts(prints, printer) {
   }
   return hours >= 0.5 ? (kwh / hours) * 1000 : null;
 }
+
+// Forsigtige forslag fra historikken. Samme navn kan være printet med flere profiler.
+export function reprints(spool, spools, prints) {
+  if (!spool?.material || spool.material === "Other" || !(spool.left > 0)) return [];
+  const matching = new Set(spools.filter((s) => s.material === spool.material
+    && (s.diameter || 1.75) === (spool.diameter || 1.75)).map((s) => s.id));
+  const models = new Map();
+  for (const p of prints) {
+    if (p.outcome !== "done" || !p.name?.trim() || p.use?.length !== 1) continue;
+    const use = p.use[0], name = p.name.trim();
+    if (!matching.has(use.spool) || !(use.grams > 0)) continue;
+    models.set(name, Math.max(models.get(name) || 0, use.grams));
+  }
+  return [...models].filter(([, grams]) => grams * 1.1 <= spool.left + 1e-8)
+    .sort((a, b) => b[1] - a[1]).slice(0, 10);
+}
