@@ -19,6 +19,7 @@
 - 🛑 **Stopped.** Get a message right away when the printer pauses by itself.
 - 🎙️ **Ask Assist:** *How far is the print?*, *How much filament is left?* or *Pause the printer*.
 - 💰 **The cost of every print:** filament, power and wear on the printer. Failed prints count as waste.
+- 🪙 **Budget.** Enter what you want to spend on filament and power each month. See how much is left, and be told when 80% is used and when all of it is.
 - 🏷️ **Selling price.** Add labour, waste, profit and VAT, also per item.
 - 📄 **Read the file from the slicer.** Choose a gcode, bgcode or 3mf, and grams and time fill in by themselves. Remember the file, and the filament is deducted once it is printed.
 - 🧊 **See a 3D model before slicing.** Choose an STL or 3MF under **Price** and get a picture, dimensions and a rough estimate of filament and cost.

@@ -99,7 +99,8 @@ details[open] > summary::before { content: "▾"; }
 .score { margin-top: 12px; }
 .score > div:first-child { display: flex; justify-content: space-between; gap: 10px; }
 .score .bar { margin-top: 4px; }
-.score .bar i { background: #c0392b; }
+.score .bar i, .budget.bad .bar i { background: #c0392b; }
+.budget { margin: 0 0 12px; }
 .photo { display: block; width: 100%; min-height: 80px; margin-top: 14px; border-radius: 14px; background: var(--pm-soft); }
 .warn { color: color-mix(in srgb, #b35c00 62%, var(--primary-text-color, #222)); font-weight: 600; }
 .bad-text { color: color-mix(in srgb, #b3261e 62%, var(--primary-text-color, #222)); }
@@ -438,7 +439,7 @@ class PrintMatePanel extends Base {
       ${damp.length ? `<h2>💧 ${this.t("drySpools")}</h2>${damp.map((s) => `<div class="row">${this.dot(s)}<button class="link t" data-act="edit-spool" data-id="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc(s.material)}${s.how[0] ? ` · ${this.t("dryHow", { heat: s.how[0], hours: s.how[1] })}` : ""}</small></button><button class="btn" data-act="dried" data-id="${esc(s.id)}" aria-label="${this.t("dryDid")}: ${esc(s.name)}">✓ ${this.t("dryDid")}</button></div>`).join("")}` : ""}
       ${low.length ? `<h2>${this.t("lowSpools")}</h2>${low.map((s) => `<div class="row">${this.dot(s)}<button class="link t" data-act="edit-spool" data-id="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc([s.material, s.brand].filter(Boolean).join(" · "))} · ${this.t("left", { n: this.num(s.left, 0) })}</small></button>${this.data.can_shop ? `<button class="btn" data-act="shop" data-id="${esc(s.id)}">${s.shopped ? `✓ ${this.t("onList")}` : `🛒 ${this.t("shopAdd")}`}</button>` : ""}</div>`).join("")}` : ""}
       <h2>${this.t("month")}</h2><div class="stats"><div class="stat"><b>${month.prints}</b><small>${this.t("mPrints")}</small></div><div class="stat"><b>${esc(this.money(month.cost))}</b><small>${this.t("mCost")}</small></div><div class="stat"><b>${esc(this.g(month.grams))}</b><small>${this.t("mGrams")}</small></div></div>
-      ${month.failed ? `<p class="sub">${this.t("mFailed", { n: month.failed, cost: this.money(month.lost) })}</p>` : ""}
+      ${this.budget(month.cost)}${month.failed ? `<p class="sub">${this.t("mFailed", { n: month.failed, cost: this.money(month.lost) })}</p>` : ""}
       <div class="acts">${add}${addSpool}</div>`;
   }
 
@@ -1090,6 +1091,14 @@ class PrintMatePanel extends Base {
     };
   }
 
+  /** Månedens budget som en linje. Rød, når det er brugt. */
+  budget(cost) {
+    const most = this.data.settings.budget;
+    if (!most) return "";
+    const left = Math.round((most - cost) * 100) / 100;
+    return `<div class="budget${left < 0 ? " bad" : ""}"><div class="bar"><i style="width:${Math.min(100, Math.max(0, (cost / most) * 100))}%"></i></div><small>${this.t(left < 0 ? "budgetOver" : "budgetLeft", { cost: this.money(Math.abs(left)), limit: this.money(most) })}</small></div>`;
+  }
+
   // --- indstillinger ---
 
   settings() {
@@ -1100,6 +1109,7 @@ class PrintMatePanel extends Base {
     this.open(`${this.head(this.t("settings"))}<form>
       <label>⚡ ${this.t("power")}<select name="price">${this.options([["", say(this.lang, "fixedRate")], ...prices], s.price)}</select></label>${this.data.mates.wattmate ? `<small>${this.t("powerHint")}</small>` : ""}
       ${this.field("kwh", this.plain(s.kwh, 4), 'inputmode="decimal"')}
+      ${this.field("budget", s.budget ? this.plain(s.budget) : "", 'inputmode="decimal"')}<small>${this.t("budgetHint")}</small>
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
       ${this.data.can_shop ? `<input type="hidden" name="has_shop" value="1"><label class="check"><input type="checkbox" name="auto_shop" ${s.auto_shop ? "checked" : ""}>${this.t("autoShop")}</label>` : ""}
       <label class="check"><input type="checkbox" name="dry" ${s.dry ? "checked" : ""}>${this.t("dryTell")}</label>
@@ -1113,7 +1123,7 @@ class PrintMatePanel extends Base {
   }
 
   saveSettings(data) {
-    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), phones: data.getAll("phone"), voice: data.has("voice"), photos: data.has("photos"), dry: data.has("dry"), ...(data.has("has_shop") && { auto_shop: data.has("auto_shop") }) } });
+    return this.do("settings", { settings: { price: data.get("price"), kwh: data.get("kwh"), budget: data.get("budget"), phones: data.getAll("phone"), voice: data.has("voice"), photos: data.has("photos"), dry: data.has("dry"), ...(data.has("has_shop") && { auto_shop: data.has("auto_shop") }) } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */

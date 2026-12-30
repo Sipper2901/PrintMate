@@ -19,6 +19,7 @@
 - 🛑 **Gået i stå.** Få besked med det samme, når printeren selv går på pause.
 - 🎙️ **Spørg Assist:** *Hvor langt er printet?*, *Hvor meget filament er der tilbage?* eller *Sæt printeren på pause*.
 - 💰 **Pris på hvert print:** filament, strøm og slid på printeren. Mislykkede prints tæller som spild.
+- 🪙 **Budget.** Skriv, hvad I vil bruge på filament og strøm om måneden. Se, hvor meget der er tilbage, og få besked, når 80 % er brugt, og når det hele er.
 - 🏷️ **Salgspris.** Læg løn, spild, avance og moms til, også pr. stk.
 - 📄 **Læs filen fra sliceren.** Vælg en gcode, bgcode eller 3mf, så kommer gram og tid selv. Husk filen, så bliver filamentet trukket fra, når den er printet.
 - 🧊 **Se en 3D-model, før du slicer.** Vælg en STL eller 3MF under **Pris**, og få et billede, mål og et groft skøn over filament og pris.

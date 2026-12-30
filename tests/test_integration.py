@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -80,7 +81,7 @@ async def test_fra_printer_til_pris(hass, entry, hass_ws_client, freezer) -> Non
     raw = {**found, "slots": ["", "", spool, ""], "meter": "sensor.kw", "tell": True}
     key = (await ask(ws, "printer", {"printer": raw}))["result"]["id"]
     sent, events = async_mock_service(hass, "notify", "mobile_app_a"), []
-    hass.bus.async_listen(EVENT_DONE, lambda e: events.append(e.data))
+    hass.bus.async_listen(EVENT_DONE, callback(lambda e: events.append(e.data)))
 
     mate = entry.runtime_data
     weight = {"unit_of_measurement": "g", "AMS 1 Tray 3": 950}
@@ -313,3 +314,18 @@ async def test_aarsagen_kan_vaelges_i_beskeden(hass, entry) -> None:
     assert mate.book.find_print(row["id"])["reason"] == "loose"
     await mate._finished(key, mate.book.add_print({**raw, "outcome": "done"}))
     assert not sent[1].data["data"].get("actions")
+
+
+async def test_besked_om_budgettet(hass, entry) -> None:
+    mate, sent = entry.runtime_data, async_mock_service(hass, "notify", "mobile_app_a")
+    mate.book.set_settings({"budget": 10})
+    now = mate.now.isoformat()
+    mate.book.add_print({"start": now, "end": now, "kwh": 1, "power": 12, "use": []})
+    await mate._minute(mate.now)
+    assert not sent and not mate.book.budget_told  # uden en telefon bliver det ikke husket
+    mate.book.set_settings({"phones": ["mobile_app_a"]})
+    await mate._minute(mate.now)
+    await mate._minute(mate.now)
+    await hass.async_block_till_done()
+    assert [s.data["data"]["tag"] for s in sent] == ["printmate-budget"]
+    assert "12" in sent[0].data["message"]

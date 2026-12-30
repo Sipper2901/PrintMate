@@ -370,3 +370,40 @@ def test_kun_de_nyeste_billeder_bliver_gemt(monkeypatch) -> None:
     assert book.photos() == {"1" * 32}
     with pytest.raises(BookError, match="gone"):
         book.set_photo("nej", "")
+
+
+def test_budgettet_bliver_sagt_to_gange() -> None:
+    book = Book()
+    book.set_settings({"budget": 100})
+    zone = NOW.tzinfo
+
+    def spend(cost: float) -> None:
+        book.prints.append(
+            {"id": "0" * 12, "printer": "", "name": "x", "start": NOW.isoformat(),
+             "end": NOW.isoformat(), "use": [], "kwh": 0, "power": cost, "wear": 0,
+             "outcome": "done"}
+        )  # fmt: skip
+
+    spend(79)
+    assert book.over_budget(NOW, zone) is None
+    spend(1)
+    assert book.over_budget(NOW, zone) == ("near", 80) and book.over_budget(NOW, zone) is None
+    spend(21)
+    assert book.over_budget(NOW, zone) == ("over", 101) and book.over_budget(NOW, zone) is None
+    book.set_settings({"budget": 120})  # en ny grænse begynder forfra
+    assert book.over_budget(NOW, zone) == ("near", 101)
+    assert book.over_budget(NOW + timedelta(days=32), zone) is None
+    assert Book(book.dump()).budget_told == book.budget_told
+    book.set_settings({"budget": ""})
+    assert book.over_budget(NOW, zone) is None
+
+
+def test_uret_bliver_stillet_tilbage_midt_i_et_print() -> None:
+    """En lille computer uden ur kan rette tiden baglæns. Strømmen må ikke blive negativ."""
+    book = Book()
+    key = book.save_printer({"name": "P1S", "meter": "sensor.w"})
+    book.follow(key, {"watts": book.measure(key, 200, False, NOW)}, NOW)
+    for back in (0, 1, 2):
+        at = NOW - timedelta(hours=1) + MINUTE * back
+        book.follow(key, {"watts": book.measure(key, 200, False, at)}, at)
+    assert book.printers[key]["run"]["kwh"] == pytest.approx(0.2 * 2 / 60)
