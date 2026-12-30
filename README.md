@@ -49,7 +49,11 @@ Hvor meget filament der er brugt, kommer fra det første af disse, der findes:
 2. Printerens egen sensor. Bambu Lab og Klipper har sådan en. Mange andre har ikke.
 3. Dig. PrintMate viser printet under *Mangler filament*, og du skriver gram.
 
+Åbn en rulle under **Filament**. **Print igen med resten** viser op til ti tidligere vellykkede print med én rulle, samme materiale og diameter og 10 % ekstra filament. Tjek den aktuelle vægt og slicerens tal inden start.
+
 ## ✨ Alle Mate-apps under ét
+
+Åbn **✨ → Tilpas forsiden**. Vælg favoritter, stor tekst, enkel visning, dagens plan og månedens besparelse. Valgene gælder alle opdaterede Mate-apps for din bruger i denne browser. Enkel visning gemmer de øvrige genveje under **Alle funktioner**. Brug **Nulstil visning** for at vende tilbage.
 
 Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine apps kan bruge.
 
