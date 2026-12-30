@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+from datetime import UTC, datetime
 from typing import Any
 
 import __main__ as main
@@ -34,7 +35,20 @@ async def run(first: Any, house: Any, base: str) -> None:
                "use": [{"spool": rolls[roll], "grams": 50}]}  # fmt: skip
         await do("add_print", print=row)
 
+    # Et print i dag til 10 kr. og et budget på 8: linjen er rød
+    now = datetime.now(UTC).isoformat()
+    await do("add_print", print={"printer": printer, "name": "I dag", "outcome": "done",
+                                 "start": now, "end": now,
+                                 "use": [{"spool": rolls[1], "grams": 50}]})  # fmt: skip
     await page.goto(f"{base}/printmate", timeout=90000)
+    await page.locator("[data-act=settings]").click(timeout=60000)
+    await page.locator("dialog[open] [name=budget]").fill("8")
+    await shot("budget-felt")
+    await page.locator("dialog[open] .btn.go").click()
+    await page.locator(".budget.bad").wait_for()
+    await page.locator(".budget.bad").scroll_into_view_if_needed()
+    await shot("budget")
+
     await page.locator("[data-act=tab][data-id=prints]").click(timeout=60000)
     await page.locator("summary[data-act=stats]").click()
     await page.locator(".score", has_text="TPU").get_by_text("33").first.wait_for()

@@ -31,7 +31,9 @@ DRY = {
 SETTINGS: dict[str, Any] = {
     "price": "", "kwh": 2.5, "phones": [], "labour": 0.0, "minutes": 0.0, "profit": 50.0,
     "waste": 5.0, "vat": 25.0, "auto_shop": True, "voice": True, "dry": True, "photos": True,
+    "budget": 0.0,
 }  # fmt: skip
+NEAR = 0.8  # så meget af månedens budget må være brugt, før vi siger til
 MAX_WAIT = 20  # planlagte starter
 MAX_QUEUE = 50
 ROOM = 5  # gram, der skal være til overs på en rulle
@@ -120,6 +122,8 @@ class Book:
         # Printkøen: det, man har bedt om, og den rulle, printer og tid, det har fået
         self.queue: list[dict[str, Any]] = data.get("queue") or []
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
+        # Hvad der er sagt om budgettet: {month: "2026-12", budget, over}
+        self.budget_told: dict[str, Any] = data.get("budget_told") or {}
         self.price_now: float | None = None  # elprisen, når den kommer fra en sensor
         for spool in self.spools.values():
             spool.setdefault("shopped", False)
@@ -148,6 +152,7 @@ class Book:
             "waiting": self.waiting,
             "queue": self.queue,
             "settings": self.settings,
+            "budget_told": self.budget_told,
         }
 
     # --- filament --------------------------------------------------------------------------
@@ -383,7 +388,7 @@ class Book:
                 watts = used / max(time, 1 / 3600) * 1000
                 if watts > TOP:
                     return None
-            elif time <= GAP / timedelta(hours=1) and 0 <= last["value"] <= TOP:
+            elif 0 <= time <= GAP / timedelta(hours=1) and 0 <= last["value"] <= TOP:
                 used = last["value"] / 1000 * time
         if used and (run := printer["run"]):
             run["kwh"] += used
@@ -817,7 +822,8 @@ class Book:
             new["phones"] = [str(p)[:100] for p in raw["phones"]][:20]
         if "price" in raw:
             new["price"] = _text(raw["price"], 255)
-        tops = {"kwh": 100, "labour": 100_000, "minutes": 10_000, "profit": 10_000, "waste": 1000}
+        tops = {"kwh": 100, "labour": 100_000, "minutes": 10_000, "profit": 10_000, "waste": 1000,
+                "budget": 1_000_000}  # fmt: skip
         for name, top in {**tops, "vat": 100}.items():
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
@@ -890,6 +896,7 @@ class Book:
             now = old.printers.get(key)
             if now and all(printer[k] == now[k] for k in ("device", "status", "meter")):
                 printer["run"], printer["last"] = now["run"], now["last"]
+        self.budget_told = old.budget_told
 
     def add_missing(self, other: Book) -> None:
         """Tag det med fra en backup, som ikke er her i forvejen. Intet bliver ændret."""
@@ -931,6 +938,21 @@ class Book:
                 out["failed"] += 1
                 out["lost"] += cost
         return {k: round(v, 2) for k, v in out.items()}
+
+    def over_budget(self, now: datetime, zone: tzinfo) -> tuple[str, float] | None:
+        """("near" eller "over", brugt), når det skal siges. Hver kun én gang på en måned."""
+        if not (budget := self.settings["budget"]):
+            return None
+        month, told = f"{now.astimezone(zone):%Y-%m}", self.budget_told
+        fresh = (told.get("month"), told.get("budget")) != (month, budget)
+        spent = self.month(now, zone)["cost"]
+        if spent < budget * NEAR:
+            return None
+        over = spent > budget
+        if not fresh and (told["over"] or not over):
+            return None
+        self.budget_told = {"month": month, "budget": budget, "over": over}
+        return "over" if over else "near", spent
 
     def stats(self) -> dict[str, list[dict[str, Any]]]:
         """Hvor tit det går galt, for hvert materiale og hver printer.

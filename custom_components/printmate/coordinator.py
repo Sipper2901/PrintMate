@@ -36,6 +36,15 @@ HOLD, GO, DRIED = "PRINTMATE_HOLD_", "PRINTMATE_GO_", "PRINTMATE_DRIED_"  # knap
 AHEAD = timedelta(hours=24)  # så længe må et print i køen vente på billig strøm
 TRAY = re.compile(r"^AMS (\d+) Tray (\d+)$")
 SAY = {
+    "budget_near": (
+        "Budgettet til 3D-print er snart brugt",
+        "Your 3D printing budget is almost gone",
+    ),
+    "budget_over": ("Budgettet til 3D-print er brugt", "Your 3D printing budget is gone"),
+    "budget_text": (
+        "I har brugt {cost} i denne måned. Jeres grænse er {limit}.",
+        "You have spent {cost} this month. Your limit is {limit}.",
+    ),
     "backup": ("{spools} ruller og {prints} print", "{spools} spools and {prints} prints"),
     "done": ("{name} er færdig", "{name} is done"),
     "failed": ("{name} blev afbrudt", "{name} was interrupted"),
@@ -739,6 +748,7 @@ class PrintMate:
                 if short := self.book.short(key):
                     run["warned"] = True
                     await self._warn(key, short)
+        await self._budget()
         if self.now.minute == 7:
             await self.photos.tidy(self.book.photos())
         if ready := self.book.ready(self.now):
@@ -925,6 +935,18 @@ class PrintMate:
         await self.changed()
 
     # --- beskeder --------------------------------------------------------------------------
+
+    async def _budget(self) -> None:
+        """Uden en telefon huskes intet, så den første telefon får det at vide."""
+        has = self.hass.services.has_service
+        if not any(has("notify", phone) for phone in self.book.settings["phones"]):
+            return
+        if found := self.book.over_budget(self.now, self.zone):
+            what, spent = found
+            limit = self.money(self.book.settings["budget"])
+            text = self.say("budget_text", cost=self.money(spent), limit=limit)
+            await self.changed()
+            await self._push(self.say(f"budget_{what}"), text, "printmate-budget")
 
     async def test(self) -> int:
         return await self._push("PrintMate", "🖨️ ✓", "printmate-test", "now")
