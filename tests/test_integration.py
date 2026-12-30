@@ -164,7 +164,7 @@ async def test_med_i_den_samlede_backup(hass, entry, tmp_path) -> None:
     mate.book.spools, mate.book.queue = {}, []
     seen = await menu.look(menu.made[0])
     assert seen["apps"][0]["state"] == "ok" and "1 ruller" in seen["apps"][0]["text"]
-    assert len(await menu.restore(["printmate"], True)) == 2
+    assert len(await menu.restore(["printmate"], True, seen["preview"])) == 2
     assert json.loads(json.dumps(mate.book.dump())) == before
 
 
@@ -208,8 +208,8 @@ async def test_billede_af_det_faerdige_print(
     await menu.backup()
     mate.photos.path(mine).unlink()
     mate.book.prints = []
-    await menu.look(menu.made[0])
-    await menu.restore(["printmate"], True)
+    seen = await menu.look(menu.made[0])
+    await menu.restore(["printmate"], True, seen["preview"])
     assert await mate.photos.read(mine) == PNG and mate.book.photos() == {mine}
 
 
