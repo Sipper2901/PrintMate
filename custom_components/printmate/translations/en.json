@@ -113,6 +113,10 @@
     "price": {
       "title": "PrintMate is missing the electricity price",
       "description": "{entity} is chosen as the electricity price, but it hasn't answered for a day. Until it does, power is counted at the fixed price from the settings."
+    },
+    "disk": {
+      "title": "PrintMate can't save",
+      "description": "The disk is full or can't be written to. What you change in the Mate apps now may be lost. Check storage in Settings → System → Storage."
     }
   }
 }

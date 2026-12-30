@@ -17,6 +17,7 @@
 - ⚠️ **Besked før det går galt.** Få at vide, når en rulle snart er tom, eller når der mangler filament til det print, der kører.
 - 📋 **Printkø.** Læg prints i kø, så finder PrintMate en rulle, der rækker, en ledig printer og det billigste tidspunkt med [WattMate](https://github.com/Sipper2901/WattMate). Du får besked, når det er tid. Du starter selv printet.
 - 📦 **Bestillinger.** Skriv op, hvem der skal have hvad, prisen, fristen, og om det er betalt. Du får besked dagen før fristen, hvis det ikke er printet. Under **Pris** kan du lave en bestilling direkte fra salgsprisen.
+- 📄 **Prisoverslag.** Lav et pænt overslag til den, der har bestilt: print det, gem det som PDF, eller kopiér det som en besked. Det kan laves fra en bestilling eller direkte fra **Pris**, også med et billede af modellen. Hvad det koster dig selv, kommer ikke med.
 - 💵 **Hvad tjener du på det?** Vælg bestillingen på printet, så trækkes filament, strøm og slid fra prisen, også for de prints, der gik galt. Printer du bestillingen fra køen, sker det af sig selv. Beløbet er før moms og skat.
 - 🔩 **Dyser og plader.** Se, hvilken dyse og plade der sidder i printeren, og hvor mange timer de har kørt. Få besked, når de bør skiftes, og tryk *Den er skiftet*.
 - 📷 **Kamera og pause.** Se printet på kortet og i beskeden, og sæt det på pause derfra, når printerens integration har kamera og knapper.
@@ -61,6 +62,8 @@ Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine
 - 📅 **Ugens overblik.** Affald, aftaler, opgaver, aftensmad, fødselsdage og garanti de næste syv dage. Vælg en telefon, så kommer det også som én besked om ugen.
 - ↩️ **Fortryd.** Når du sletter noget, er der en knap til at lægge det tilbage lige bagefter.
 - 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
+- 🌙 **Godnat.** Det sidste, før I går i seng: hvad der er åbent eller tændt, hvad der sker i morgen, og hvad der skal op af fryseren.
+- 🩺 **Sundhedstjek.** Ét tryk viser, om alle apps har det godt, og hvad du kan gøre, hvis noget driller. Kan en app ikke gemme eller hente data i et døgn, får du besked på den telefon, du vælger.
 - 💾 **Backup af alle apps.** Ét tryk giver én fil med det hele fra alle dine Mate-apps, også fotos, kvitteringer og 3D-modeller. Når du henter den ind igen, ser du først, hvad der er i den, og vælger, hvilke apps den skal bruges til. Adgangskoder og nøgler er ikke med. Gem filen et sted, hvor kun du kan komme til den.
 - 🗓️ **Backup af sig selv.** Slå det til, så bliver der gemt en backup hver uge i mappen `mates_backup` ved siden af din opsætning, og de fire nyeste bliver gemt. Tryk *Prøv*, så ser du, om den kan bruges, uden at noget bliver ændret. Tag en kopi ned på din computer en gang imellem, for mappen ligger på den samme disk.
 

@@ -5,11 +5,6 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(
 const NEXT = { new: "printed", printed: "delivered" };
 
 export const withOrders = (Base) => class extends Base {
-  /** Datoen i dag, hvor hjemmet er. */
-  today() {
-    return new Date().toLocaleDateString("sv", this.zone());
-  }
-
   dueDay(iso) {
     return new Date(`${iso}T12:00:00`).toLocaleDateString(this._hass.language || "en", { weekday: "short", day: "numeric", month: "short" });
   }
@@ -61,7 +56,7 @@ export const withOrders = (Base) => class extends Base {
       <label>${this.t("orderUntil")}<input type="date" name="due" value="${esc(o.due)}"></label><small>${this.t("orderUntilHint")}</small>
       <label>${this.t("note")}<textarea name="note" rows="2" maxlength="500">${esc(o.note)}</textarea></label>
       ${isNew ? "" : `<p class="cover">💰 ${o.runs ? this.orderSum(o) : this.t("orderNoRuns")}</p><label>${this.t("orderState")}<select name="state">${this.options(steps, o.state)}</select></label><label class="check"><input type="checkbox" name="paid" ${o.paid ? "checked" : ""}>${this.t("orderPaid")}</label>`}
-      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button>${isNew ? "" : `${this.data.printers.length && o.state === "new" ? `<button class="btn" type="button" data-act="queue-order" data-id="${esc(o.id)}">🖨️ ${this.t("enqueue")}</button>` : ""}<button class="btn bad" type="button" data-act="remove_order" data-id="${esc(o.id)}">${this.t("remove")}</button>`}</div></form>`);
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button>${isNew ? "" : `<button class="btn" type="button" data-act="quote" data-id="${esc(o.id)}">📄 ${this.t("quote")}</button>${this.data.printers.length && o.state === "new" ? `<button class="btn" type="button" data-act="queue-order" data-id="${esc(o.id)}">🖨️ ${this.t("enqueue")}</button>` : ""}<button class="btn bad" type="button" data-act="remove_order" data-id="${esc(o.id)}">${this.t("remove")}</button>`}</div></form>`);
     this.onSave = async (data) => {
       const { state, paid, ...order } = Object.fromEntries(data);
       if (!(await this.do("order", { order: { ...order, id: o.id || "" } }))) return;

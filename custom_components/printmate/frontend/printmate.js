@@ -6,6 +6,7 @@ import { estimate, paint, readAny } from "./model.js";
 import { withLabels } from "./labels.js";
 import { withOrders } from "./orders.js";
 import { withParts } from "./parts.js";
+import { withQuote } from "./quote.js";
 import { DENSITY, TEXT, say } from "./text.js";
 
 const REASONS = ["loose", "spaghetti", "clog", "runout", "warp", "shift", "stopped", "other"]; // de samme som i book.py
@@ -323,9 +324,13 @@ class Base extends HTMLElement {
   /** Ruller, der har ligget åbent for længe. */
   damp(spools) {
     if (!this.data.settings.dry) return [];
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const today = this.today();
     return spools.filter((s) => s.dry_day && s.dry_day <= today);
+  }
+
+  /** Datoen i dag, hvor hjemmet er. */
+  today() {
+    return new Date().toLocaleDateString("sv", this.zone());
   }
 
   dot(spool) {
@@ -375,7 +380,7 @@ class Base extends HTMLElement {
   }
 }
 
-const Page = withParts(withOrders(withLabels(Base)));
+const Page = withQuote(withParts(withOrders(withLabels(Base))));
 
 class PrintMatePanel extends Page {
   tab = "now";
@@ -712,7 +717,7 @@ class PrintMatePanel extends Page {
       <div class="two">${this.field("hours", "", 'inputmode="decimal"')}${this.field("count", 1, 'type="number" min="1" max="10000"')}</div>
       <details><summary>${this.t("business")}</summary><div class="two">${["labour", "minutes", "profit", "waste", "vat"].map((k) => this.field(k, this.plain(s[k]), 'inputmode="decimal"')).join("")}</div>${this.admin ? `<button class="btn" type="button" data-act="remember" style="margin-top:10px">${this.t("remember")}</button>` : ""}</details>
       <div class="card" id="result" style="margin-top:14px"></div>
-      <div class="acts"><button class="btn" type="button" data-act="price-order">📦 ${this.t("orderFrom")}</button></div>
+      <div class="acts"><button class="btn" type="button" data-act="price-order">📦 ${this.t("orderFrom")}</button><button class="btn" type="button" data-act="price-quote">📄 ${this.t("quote")}</button></div>
       <div id="cheap"></div>
       <div id="keep" hidden><button class="btn go" type="button" data-act="save-job">${this.t("saveJob")}</button><br><small>${this.t("saveJobHint")}</small>${this.data.printers.length ? `<br><button class="btn" type="button" data-act="enqueue-file" style="margin-top:10px">🖨️ ${this.t("enqueue")}</button>` : ""}</div></form>
       <div id="jobs">${(this.jobsHtml = this.jobs())}</div>`;
@@ -950,9 +955,13 @@ class PrintMatePanel extends Page {
     else if (act === "order-next") this.do("order_state", { id, state: data.what });
     else if (act === "order-paid") this.do("order_paid", { id, paid: true });
     else if (act === "old-orders") this.oldOpen = !this.oldOpen;
-    else if (act === "price-order") {
+    else if (act === "quote") this.quoteForm(this.data.orders.find((o) => o.id === id));
+    else if (act === "price-order" || act === "price-quote") {
       const count = Math.max(1, parseInt(this.main.querySelector("#calc").elements.count.value, 10) || 1);
-      this.orderForm({ name: this.sliced ? this.sliced.name.replace(/(\.(gcode|bgcode|gco|3mf))+$/i, "") : "", count, price: this.sale ? Math.round(this.sale * 100) / 100 : null });
+      const file = this.sliced ? this.sliced.name : this.model ? this.main.querySelector("#calc-err").textContent : "";
+      const order = { name: file.replace(/(\.(gcode|bgcode|gco|3mf|stl))+$/i, ""), count, price: this.sale ? Math.round(this.sale * 100) / 100 : null };
+      if (act === "price-order") this.orderForm(order);
+      else this.quoteForm(order, this.modelImage());
     } else if (act === "queue-order") this.queueForm({ order: id, name: (this.data.orders.find((o) => o.id === id) || {}).name });
     else if (act === "new-print") this.printForm({});
     else if (act === "stats") this.statsOpen = !this.statsOpen; // så den bliver åben, når der tegnes igen

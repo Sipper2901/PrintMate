@@ -373,6 +373,19 @@ def test_kun_de_nyeste_billeder_bliver_gemt(monkeypatch) -> None:
         book.set_photo("nej", "")
 
 
+def test_teksten_paa_et_prisoverslag() -> None:
+    book = Book()
+    assert book.settings["quote"] == ""
+    book.set_settings({"quote": "  Betal med MobilePay \n"})
+    assert Book(book.dump()).settings["quote"] == "Betal med MobilePay"
+    book.set_settings({"budget": 10})  # andre indstillinger rører den ikke
+    assert book.settings["quote"] == "Betal med MobilePay"
+    book.set_settings({"quote": "x" * 900})
+    assert len(book.settings["quote"]) == 500
+    book.set_settings({"quote": None})
+    assert book.settings["quote"] == ""
+
+
 def test_budgettet_bliver_sagt_to_gange() -> None:
     book = Book()
     book.set_settings({"budget": 100})

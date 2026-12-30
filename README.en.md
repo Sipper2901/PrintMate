@@ -17,6 +17,7 @@
 - ⚠️ **A warning before it goes wrong.** Know when a spool is almost empty, or when the running print needs more filament than you have.
 - 📋 **Print queue.** Queue your prints, and PrintMate finds a spool with enough on it, a free printer and the cheapest time with [WattMate](https://github.com/Sipper2901/WattMate). You are told when it is time. You start the print yourself.
 - 📦 **Orders.** Write down who wants what, the price, the deadline and whether it is paid. You are told the day before the deadline if it isn't printed. Under **Price** you can make an order straight from the sale price.
+- 📄 **Price quote.** Make a tidy quote for the person ordering: print it, save it as a PDF, or copy it as a message. Make it from an order or straight from **Price**, also with a picture of the model. What it costs you is not included.
 - 💵 **What do you earn on it?** Choose the order on the print, and filament, power and wear are taken off the price, also for the prints that failed. If you print the order from the queue, it happens by itself. The amount is before VAT and tax.
 - 🔩 **Nozzles and plates.** See which nozzle and plate are in the printer, and how many hours they have run. Be told when they should be replaced, and tap *It's replaced*.
 - 📷 **Camera and pause.** See the print on the card and in the message, and pause it from there, when the printer's integration has a camera and buttons.
@@ -61,6 +62,8 @@ Tap ✨ at the top. The menu is the same in all seven apps and only shows what y
 - 📅 **The week ahead.** Bins, appointments, tasks, dinners, birthdays and warranties for the next seven days. Choose a phone to get it as one weekly message too.
 - ↩️ **Undo.** When you delete something, a button right afterwards puts it back.
 - 🚀 **Get started.** See what the app has found in your Home Assistant and set it up with one tap.
+- 🌙 **Good night.** The last things before bed: what is open or switched on, what happens tomorrow, and what needs to come out of the freezer.
+- 🩺 **Health check.** One tap shows whether all your apps are well and what you can do if something isn't. If an app can't save or fetch data for a day, you're told on the phone you choose.
 - 💾 **Backup of all apps.** One tap gives you one file with everything from all your Mate apps, including photos, receipts and 3D models. When you import it again, you first see what is in it and choose which apps to use it for. Passwords and keys are not included. Keep the file where only you can get to it.
 - 🗓️ **Automatic backup.** Switch it on, and a backup is saved every week in the folder `mates_backup` next to your configuration. The four newest are kept. Tap *Try* to see whether one works without changing anything. Download a copy to your computer now and then, because the folder is on the same disk.
 

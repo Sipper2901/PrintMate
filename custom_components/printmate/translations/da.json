@@ -113,6 +113,10 @@
     "price": {
       "title": "PrintMate mangler elprisen",
       "description": "{entity} er valgt som elpris, men den har ikke svaret i et døgn. Så længe bliver prisen på strøm regnet med den faste pris fra indstillingerne."
+    },
+    "disk": {
+      "title": "PrintMate kan ikke gemme",
+      "description": "Disken er fuld, eller der kan ikke skrives på den. Det, du ændrer i Mate-apps'ene nu, kan gå tabt. Se efter lageret under Indstillinger → System → Lager."
     }
   }
 }
