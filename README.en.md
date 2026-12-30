@@ -13,8 +13,10 @@
 - 🖨️ **Every 3D printer.** With an integration, with only a power meter, or not connected at all.
 - 🧵 **Filament under control.** See what is left on each spool and where it is loaded. You can also weigh it.
 - 💨 **Drying filament.** PrintMate knows how long each type can lie open and tells you when a spool should be dried, with temperature and hours. Tap *Dried* when it is done.
+- 🏷️ **Labels for the spools.** Print a QR label for each spool under **Filament**. Scan it with your phone to see what is left and load the spool in a printer with one tap. An NFC tag works the same way.
 - ⚠️ **A warning before it goes wrong.** Know when a spool is almost empty, or when the running print needs more filament than you have.
 - 📋 **Print queue.** Queue your prints, and PrintMate finds a spool with enough on it, a free printer and the cheapest time with [WattMate](https://github.com/Sipper2901/WattMate). You are told when it is time. You start the print yourself.
+- 📦 **Orders.** Write down who wants what, the price, the deadline and whether it is paid. You are told the day before the deadline if it isn't printed. Under **Price** you can make an order straight from the sale price.
 - 📷 **Camera and pause.** See the print on the card and in the message, and pause it from there, when the printer's integration has a camera and buttons.
 - 🛑 **Stopped.** Get a message right away when the printer pauses by itself.
 - 🎙️ **Ask Assist:** *How far is the print?*, *How much filament is left?* or *Pause the printer*.

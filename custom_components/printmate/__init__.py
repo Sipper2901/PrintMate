@@ -256,7 +256,30 @@ async def _steer(mate: PrintMate, data: dict[str, Any]) -> None:
     await mate.steer(str(data["id"]), data["what"])
 
 
+async def _order(mate: PrintMate, data: dict[str, Any]) -> Any:
+    return await _save(mate, mate.book.save_order(data["order"], mate.today))
+
+
+async def _order_state(mate: PrintMate, data: dict[str, Any]) -> Any:
+    mate.book.order_state(str(data["id"]), str(data["state"]))
+    return await _save(mate)
+
+
+async def _order_paid(mate: PrintMate, data: dict[str, Any]) -> Any:
+    mate.book.order_paid(str(data["id"]), data["paid"] is True, mate.today)
+    return await _save(mate)
+
+
+async def _remove_order(mate: PrintMate, data: dict[str, Any]) -> Any:
+    mate.book.remove_order(str(data["id"]))
+    return await _save(mate)
+
+
 ACTIONS: dict[str, Action] = {
+    "order": _order,
+    "order_state": _order_state,
+    "order_paid": _order_paid,
+    "remove_order": _remove_order,
     "enqueue": _enqueue,
     "unqueue": _unqueue,
     "first": _first,

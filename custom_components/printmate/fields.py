@@ -1,0 +1,47 @@
+"""Det, man skriver, bliver til tal, tekst og datoer. Kender ikke HA."""
+
+from __future__ import annotations
+
+import math
+import re
+import uuid
+from datetime import date
+from typing import Any
+
+ROW_ID = re.compile(r"^[0-9a-f]{12}$")
+
+
+class BookError(ValueError):
+    """Noget er ikke skrevet rigtigt. Teksten er en nøgle, skærmen oversætter."""
+
+
+def text_of(value: Any, size: int = 80) -> str:
+    return " ".join(str(value or "").split())[:size].strip()
+
+
+def number_of(value: Any, low: float, top: float) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        number = float(str(value).replace(",", "."))
+    except ValueError as err:
+        raise BookError("number") from err
+    if not math.isfinite(number) or not low <= number <= top:
+        raise BookError("number")
+    return round(number, 4)
+
+
+def date_of(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    try:
+        day = date.fromisoformat(str(value))
+    except ValueError as err:
+        raise BookError("date") from err
+    if not 2000 <= day.year <= 2200:
+        raise BookError("date")
+    return day.isoformat()
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]

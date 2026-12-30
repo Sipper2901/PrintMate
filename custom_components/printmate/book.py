@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import math
 import re
-import uuid
 from collections.abc import Container, Mapping
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from .fields import ROW_ID, BookError, date_of, new_id, number_of, text_of
+from .orders import Orders
+
 MAX_SPOOLS, MAX_PRINTERS, MAX_PRINTS, MAX_FILES, MAX_SLOTS = 1000, 50, 2000, 300, 32
-ROW_ID = re.compile(r"^[0-9a-f]{12}$")
 PHOTO = re.compile(r"^[0-9a-f]{32}$")
 MAX_PHOTOS = 200  # de nyeste prints beholder deres billede
 COLOR = re.compile(r"^#[0-9a-f]{6}$")
@@ -51,26 +52,6 @@ REASONS = (
 )  # fmt: skip
 
 
-class BookError(ValueError):
-    """Noget er ikke skrevet rigtigt. Teksten er en nøgle, skærmen oversætter."""
-
-
-def _text(value: Any, size: int = 80) -> str:
-    return " ".join(str(value or "").split())[:size].strip()
-
-
-def _number(value: Any, low: float, top: float) -> float | None:
-    if value in (None, ""):
-        return None
-    try:
-        number = float(str(value).replace(",", "."))
-    except ValueError as err:
-        raise BookError("number") from err
-    if not math.isfinite(number) or not low <= number <= top:
-        raise BookError("number")
-    return round(number, 4)
-
-
 def _iso(when: datetime) -> str:
     return when.astimezone(UTC).isoformat()
 
@@ -80,18 +61,6 @@ def _time(value: Any) -> datetime:
     if when.tzinfo is None:
         raise ValueError("naive")
     return when
-
-
-def _date(value: Any) -> str | None:
-    if value in (None, ""):
-        return None
-    try:
-        day = date.fromisoformat(str(value))
-    except ValueError as err:
-        raise BookError("date") from err
-    if not 2000 <= day.year <= 2200:
-        raise BookError("date")
-    return day.isoformat()
 
 
 def clean_name(name: Any) -> str:
@@ -104,11 +73,7 @@ def grams(mm: float, density: float, diameter: float) -> float:
     return math.pi * (diameter / 2) ** 2 * mm / 1000 * density
 
 
-def new_id() -> str:
-    return uuid.uuid4().hex[:12]
-
-
-class Book:
+class Book(Orders):
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
     def __init__(self, data: Mapping[str, Any] | None = None) -> None:
@@ -121,6 +86,7 @@ class Book:
         self.waiting: list[dict[str, Any]] = data.get("waiting") or []
         # Printkøen: det, man har bedt om, og den rulle, printer og tid, det har fået
         self.queue: list[dict[str, Any]] = data.get("queue") or []
+        self.open_orders(data)
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         # Hvad der er sagt om budgettet: {month: "2026-12", budget, over}
         self.budget_told: dict[str, Any] = data.get("budget_told") or {}
@@ -151,6 +117,7 @@ class Book:
             "jobs": self.jobs,
             "waiting": self.waiting,
             "queue": self.queue,
+            "orders": self.orders,
             "settings": self.settings,
             "budget_told": self.budget_told,
         }
@@ -174,26 +141,26 @@ class Book:
             raise BookError("full")
         material = raw.get("material") if raw.get("material") in DENSITY else "Other"
         color = str(raw.get("color") or "").casefold()
-        net = _number(raw.get("net"), 1, 100_000) or 1000
-        left = _number(raw.get("left"), 0, 100_000)
+        net = number_of(raw.get("net"), 1, 100_000) or 1000
+        left = number_of(raw.get("left"), 0, 100_000)
         row = {
-            "name": _text(raw.get("name")) or material,
-            "brand": _text(raw.get("brand")),
+            "name": text_of(raw.get("name")) or material,
+            "brand": text_of(raw.get("brand")),
             "material": material,
             "color": color if COLOR.match(color) else "#808080",
             "net": net,
             "left": net if left is None else left,
-            "price": _number(raw.get("price"), 0, 1_000_000) or 0.0,
-            "density": _number(raw.get("density"), 0.1, 20) or DENSITY[material],
-            "diameter": _number(raw.get("diameter"), 0.5, 10) or 1.75,
-            "low": _number(raw.get("low"), 0, 100_000),
+            "price": number_of(raw.get("price"), 0, 1_000_000) or 0.0,
+            "density": number_of(raw.get("density"), 0.1, 20) or DENSITY[material],
+            "diameter": number_of(raw.get("diameter"), 0.5, 10) or 1.75,
+            "low": number_of(raw.get("low"), 0, 100_000),
             "note": str(raw.get("note") or "").strip()[:500].strip(),
             "told": bool(old.get("told")),
             "shopped": bool(old.get("shopped")),
-            "opened": _date(raw.get("opened", old.get("opened"))),
-            "dried": _date(raw.get("dried", old.get("dried"))),
+            "opened": date_of(raw.get("opened", old.get("opened"))),
+            "dried": date_of(raw.get("dried", old.get("dried"))),
             # Dage mellem to tørringer. None = det, der passer til materialet, 0 = aldrig
-            "dry": _number(raw.get("dry", old.get("dry")), 0, 3650),
+            "dry": number_of(raw.get("dry", old.get("dry")), 0, 3650),
         }
         same = all(row[k] == old.get(k) for k in ("opened", "dried", "dry", "material"))
         row["dry_told"] = bool(old.get("dry_told")) and same
@@ -258,7 +225,7 @@ class Book:
         old = self.printer(key) if key else {}
         if not key and len(self.printers) >= MAX_PRINTERS:
             raise BookError("full")
-        name = _text(raw.get("name"))
+        name = text_of(raw.get("name"))
         if not name:
             raise BookError("name")
         slots = [str(s or "") for s in raw.get("slots") or [""]][:MAX_SLOTS]
@@ -269,16 +236,16 @@ class Book:
         for other, printer in self.printers.items():
             if other != key:
                 printer["slots"] = ["" if s in slots else s for s in printer["slots"]]
-        meter = _text(raw.get("meter"), 255)
+        meter = text_of(raw.get("meter"), 255)
         row = {
             "name": name,
-            "device": _text(raw.get("device"), 100),
-            **{k: _text(raw.get(k), 255) for k in (*ENTITIES, *HELPERS)},
+            "device": text_of(raw.get("device"), 100),
+            **{k: text_of(raw.get(k), 255) for k in (*ENTITIES, *HELPERS)},
             "meter": meter,
-            "watts": _number(raw.get("watts"), 1, 5000) or 40.0,
-            "pause": int(_number(raw.get("pause"), 1, 180) or 10),
-            "average": _number(raw.get("average"), 0, 5000) or 0.0,  # watt, når intet måler det
-            "wear": _number(raw.get("wear"), 0, 10_000) or 0.0,  # slid pr. time
+            "watts": number_of(raw.get("watts"), 1, 5000) or 40.0,
+            "pause": int(number_of(raw.get("pause"), 1, 180) or 10),
+            "average": number_of(raw.get("average"), 0, 5000) or 0.0,  # watt, når intet måler det
+            "wear": number_of(raw.get("wear"), 0, 10_000) or 0.0,  # slid pr. time
             "slots": slots or [""],
             "tell": bool(raw.get("tell")),
             "run": old.get("run"),
@@ -309,22 +276,22 @@ class Book:
 
     def save_job(self, raw: Mapping[str, Any]) -> str:
         """Husk, hvad en fil bruger. Når en printer starter den, er tallene klar."""
-        name = _text(raw.get("name"), 200)
+        name = text_of(raw.get("name"), 200)
         key = clean_name(name)
         if not key:
             raise BookError("name")
         amounts = raw.get("grams")
         if not isinstance(amounts, list) or len(amounts) > MAX_SLOTS:
             raise BookError("invalid")
-        rows = [_number(g, 0, 100_000) or 0.0 for g in amounts]
+        rows = [number_of(g, 0, 100_000) or 0.0 for g in amounts]
         if not sum(rows):
             raise BookError("grams")
         self.jobs.pop(key, None)  # den nyeste ligger sidst
         self.jobs[key] = {
             "name": name,
             "grams": rows,
-            "seconds": int(_number(raw.get("seconds"), 0, 10_000_000) or 0),
-            "slots": [int(_number(s, 0, MAX_SLOTS - 1) or 0) for s in raw.get("slots") or []][
+            "seconds": int(number_of(raw.get("seconds"), 0, 10_000_000) or 0),
+            "slots": [int(number_of(s, 0, MAX_SLOTS - 1) or 0) for s in raw.get("slots") or []][
                 : len(rows)
             ],
         }
@@ -484,7 +451,7 @@ class Book:
     @staticmethod
     def _note(run: dict[str, Any], seen: Mapping[str, Any]) -> None:
         if seen.get("name"):
-            run["name"] = _text(seen["name"], 200)
+            run["name"] = text_of(seen["name"], 200)
         if seen.get("progress") is not None:
             run["progress"] = seen["progress"]
         if (usage := seen.get("usage")) and sum(usage["rows"].values()) > 0:
@@ -564,7 +531,7 @@ class Book:
             "id": new_id(),
             "printer": key if printer else "",
             "printer_name": printer["name"] if printer else "",
-            "name": _text(raw.get("name"), 200),
+            "name": text_of(raw.get("name"), 200),
             "start": _iso(start),
             "end": _iso(end),
             "use": [],
@@ -611,7 +578,7 @@ class Book:
             raise BookError("invalid")
         out = []
         for line in raw:
-            key, amount = str(line.get("spool") or ""), _number(line.get("grams"), 0, 100_000)
+            key, amount = str(line.get("spool") or ""), number_of(line.get("grams"), 0, 100_000)
             if key and key not in self.spools and key not in gone:
                 raise BookError("gone")
             if not amount:
@@ -650,7 +617,7 @@ class Book:
         """Ret et print. Rullerne får det gamle tilbage og bliver trukket det nye."""
         row = self.find_print(str(raw.get("id")))
         use = self._uses(raw.get("use") or [], row["use"])
-        name = _text(raw.get("name"), 200)
+        name = text_of(raw.get("name"), 200)
         self._take(row["use"], -1)
         self._take(use, 1)
         row.update(use=use, name=name or row["name"])
@@ -703,7 +670,7 @@ class Book:
             raise BookError("time")
         if len(self.waiting) >= MAX_WAIT:
             raise BookError("full")
-        row = {"id": new_id(), "name": _text(name, 200), "at": _iso(at)}
+        row = {"id": new_id(), "name": text_of(name, 200), "at": _iso(at)}
         self.waiting = sorted([*self.waiting, row], key=lambda r: r["at"])
         return row["id"]
 
@@ -723,13 +690,13 @@ class Book:
         """Læg et print i kø. Kendes filen, er gram og tid der allerede."""
         if len(self.queue) >= MAX_QUEUE:
             raise BookError("full")
-        name = _text(raw.get("name"), 200)
+        name = text_of(raw.get("name"), 200)
         if not name:
             raise BookError("name")
         job = self.jobs.get(clean_name(name)) or {}
         colors = sum(1 for g in job.get("grams") or [] if g > 0)
-        grams = _number(raw.get("grams"), 0, 100_000) or sum(job.get("grams") or [])
-        hours = _number(raw.get("hours"), 0, 1000) or (job.get("seconds") or 0) / 3600
+        grams = number_of(raw.get("grams"), 0, 100_000) or sum(job.get("grams") or [])
+        hours = number_of(raw.get("hours"), 0, 1000) or (job.get("seconds") or 0) / 3600
         if not grams:
             raise BookError("grams")
         if not hours:
@@ -821,12 +788,12 @@ class Book:
                 raise BookError("invalid")
             new["phones"] = [str(p)[:100] for p in raw["phones"]][:20]
         if "price" in raw:
-            new["price"] = _text(raw["price"], 255)
+            new["price"] = text_of(raw["price"], 255)
         tops = {"kwh": 100, "labour": 100_000, "minutes": 10_000, "profit": 10_000, "waste": 1000,
                 "budget": 1_000_000}  # fmt: skip
         for name, top in {**tops, "vat": 100}.items():
             if name in raw:
-                new[name] = _number(raw[name], 0, top) or 0.0
+                new[name] = number_of(raw[name], 0, top) or 0.0
         for name in ("auto_shop", "voice", "dry", "photos"):
             if name in raw:
                 new[name] = raw[name] is True
@@ -855,8 +822,8 @@ class Book:
                     raise BookError("backup")
                 new = book.printers.pop(book.save_printer({**printer, "id": ""}))
                 new["total"] = {
-                    "runs": int(_number(printer["total"]["runs"], 0, 1e7) or 0),
-                    "hours": _number(printer["total"]["hours"], 0, 1e7) or 0.0,
+                    "runs": int(number_of(printer["total"]["runs"], 0, 1e7) or 0),
+                    "hours": number_of(printer["total"]["hours"], 0, 1e7) or 0.0,
                 }
                 book.printers[key] = new
             for job in raw.jobs.values():
@@ -872,7 +839,8 @@ class Book:
                 if not ROW_ID.match(row["id"]):
                     raise BookError("backup")
                 at = _iso(_time(row["at"]))
-                book.waiting.append({"id": row["id"], "name": _text(row["name"], 200), "at": at})
+                book.waiting.append({"id": row["id"], "name": text_of(row["name"], 200), "at": at})
+            book.restore_orders(raw.orders)
             book.set_settings(raw.settings)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as err:
             raise BookError("backup") from err
@@ -906,6 +874,8 @@ class Book:
             raise BookError("full")
         if len(self.printers) + len(printers) > MAX_PRINTERS:
             raise BookError("full")
+        orders = self.new_orders(other)  # før noget bliver ændret: enten alt eller intet
+        self.orders = {**self.orders, **orders}
         self.spools = {**self.spools, **spools}
         # En rulle, der allerede sidder et sted, bliver der
         taken = {s for p in self.printers.values() for s in p["slots"] if s}
@@ -1029,6 +999,7 @@ class Book:
             "jobs": [{**j, "id": k} for k, j in reversed(self.jobs.items())],
             "waiting": self.waiting,
             "queue": self.queue,
+            **self.show_orders(now.astimezone(zone).date()),
             "settings": self.settings,
             "month": self.month(now, zone),
             "stats": self.stats(),
@@ -1056,26 +1027,26 @@ def _print(raw: Mapping[str, Any]) -> dict[str, Any]:
         raise BookError("backup")
     return {
         "id": raw["id"],
-        "printer": _text(raw["printer"]),
-        "printer_name": _text(raw["printer_name"]),
-        "name": _text(raw["name"], 200),
+        "printer": text_of(raw["printer"]),
+        "printer_name": text_of(raw["printer_name"]),
+        "name": text_of(raw["name"], 200),
         "start": _iso(start),
         "end": _iso(end),
         "use": [
             {
-                "spool": _text(u["spool"]),
-                "name": _text(u["name"]),
+                "spool": text_of(u["spool"]),
+                "name": text_of(u["name"]),
                 "color": u["color"] if COLOR.match(u["color"]) else "#808080",
                 "material": u["material"] if u.get("material") in DENSITY else "",
-                "grams": _number(u["grams"], 0, 100_000) or 0.0,
-                "cost": _number(u["cost"], 0, 1e12) or 0.0,
+                "grams": number_of(u["grams"], 0, 100_000) or 0.0,
+                "cost": number_of(u["cost"], 0, 1e12) or 0.0,
             }
             for u in raw["use"][:MAX_SLOTS]
         ],
-        "kwh": _number(raw["kwh"], 0, 1e9) or 0.0,
-        "power": _number(raw["power"], -1e12, 1e12) or 0.0,
+        "kwh": number_of(raw["kwh"], 0, 1e9) or 0.0,
+        "power": number_of(raw["power"], -1e12, 1e12) or 0.0,
         "measured": bool(raw["measured"]),
-        "wear": _number(raw["wear"], 0, 1e12) or 0.0,
+        "wear": number_of(raw["wear"], 0, 1e12) or 0.0,
         **_result(raw),
         **({"photo": raw["photo"]} if PHOTO.match(str(raw.get("photo") or "")) else {}),
     }

@@ -85,7 +85,41 @@ async def run(first: Any, house: Any, base: str) -> None:
     await drop.click()
     await drop.click()  # der skal trykkes to gange
     await picture.wait_for(state="detached")
+    # Mærket scannes, og rullen sættes i printeren
+    await page.goto(f"{base}/printmate?spool={rolls[0]}", timeout=90000)
+    sheet = page.locator("dialog[open]")
+    await sheet.locator("[data-act=set-spool]", has_text="Prøveprinter").click(timeout=60000)
+    await sheet.wait_for(state="hidden")
+    await page.locator("[data-act=tab][data-id=filament]").click()
+    await page.locator("[data-act=edit-spool]", has_text="Prøverulle").first.click()
+    await sheet.locator("[data-act=label]").click()
+    await sheet.locator("svg").wait_for()
+    await shot("maerke")
+    await sheet.locator("[data-act=close]").first.click()
+
+    # En bestilling fra ny til færdig
+    await page.locator("[data-act=tab][data-id=now]").click()
+    await page.locator("[data-act=new-order]").click()
+    await sheet.locator("[name=name]").fill("Prøvebestilling")
+    await sheet.locator("[name=who]").fill("Naboen")
+    await sheet.locator("[name=price]").fill("75")
+    await sheet.locator("[name=due]").fill("2026-01-10")
+    await shot("bestilling")
+    await sheet.locator(".btn.go").click()
+    row = page.locator(".row", has_text="Prøvebestilling")
+    await row.scroll_into_view_if_needed()
+    await shot("bestillinger")
+    for step in ("printed", "delivered"):
+        await row.locator(f"[data-what={step}]").click()
+    await row.locator("[data-act=order-paid]").click()
+    await row.wait_for(state="hidden")
+    await page.locator("summary[data-act=old-orders]").click()
+    await row.wait_for()
+    await page.locator("[data-act=tab][data-id=calc]").click()
+    await page.locator("[data-act=price-order]").click()
+    await sheet.locator("[name=who]").wait_for()
+    await sheet.locator("[data-act=close]").first.click()
     # Browseren skriver selv, at det forkerte billede blev afvist. Andet må der ikke være
     assert all("415" in line for line in bad), bad
     await page.close()
-    print("Billedet af et print virker", flush=True)
+    print("Billeder, mærker og bestillinger virker", flush=True)
