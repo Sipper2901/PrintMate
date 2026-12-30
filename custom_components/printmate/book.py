@@ -42,6 +42,12 @@ GAP = timedelta(minutes=5)
 TOP = 20_000  # watt. Et større tal er en fejl i måleren
 
 
+# Det, der gik galt. Teksterne og rådene er på skærmen
+REASONS = (
+    "loose", "spaghetti", "clog", "runout", "warp", "shift", "stopped", "other",
+)  # fmt: skip
+
+
 class BookError(ValueError):
     """Noget er ikke skrevet rigtigt. Teksten er en nøgle, skærmen oversætter."""
 
@@ -554,7 +560,7 @@ class Book:
             "power": round(power or 0, 4),
             "measured": measured,
             "wear": round((printer["wear"] if printer else 0) * hours, 4),
-            "outcome": "failed" if raw.get("outcome") == "failed" else "done",
+            **_result(raw),
         }
         use = self._uses(raw.get("use") or [])
         self._take(use, 1)
@@ -636,7 +642,15 @@ class Book:
         self._take(row["use"], -1)
         self._take(use, 1)
         row.update(use=use, name=name or row["name"])
-        row["outcome"] = "failed" if raw.get("outcome") == "failed" else "done"
+        row.pop("reason", None)
+        row.update(_result(raw))
+
+    def why(self, key: str, reason: str) -> None:
+        """Hvorfor et print mislykkedes, valgt i beskeden."""
+        row = self.find_print(key)
+        if row["outcome"] != "failed" or reason not in REASONS:
+            raise BookError("invalid")
+        row["reason"] = reason
 
     def remove_print(self, key: str, back: bool) -> None:
         """back = printet er en fejl, så rullerne får filamentet tilbage."""
@@ -933,7 +947,16 @@ class Book:
                 add("materials", name, failed, use)
             if printer := self.printers.get(row["printer"]):
                 add("printers", printer["name"], failed, row["use"])
-        return {
+        reasons: dict[str, dict[str, Any]] = {}
+        for row in self.prints:
+            if row["outcome"] == "failed":
+                reason = row.get("reason", "")
+                one = reasons.setdefault(reason, {"reason": reason, "count": 0, "lost": 0.0})
+                one["count"] += 1
+                one["lost"] += total(row)
+        # Dem uden en årsag står til sidst
+        why = sorted(reasons.values(), key=lambda r: (not r["reason"], -r["count"], r["reason"]))
+        return {"reasons": [{**r, "lost": round(r["lost"], 2)} for r in why]} | {
             where: [
                 {**r, "grams": round(r["grams"], 1), "lost": round(r["lost"], 2)}
                 for r in sorted(rows.values(), key=lambda r: (-r["runs"], r["name"]))
@@ -980,6 +1003,14 @@ class Book:
         }
 
 
+def _result(raw: Mapping[str, Any]) -> dict[str, str]:
+    """Hvordan det gik, og hvad der gik galt, når det er valgt."""
+    if raw.get("outcome") != "failed":
+        return {"outcome": "done"}
+    reason = raw.get("reason")
+    return {"outcome": "failed", **({"reason": reason} if reason in REASONS else {})}
+
+
 def total(row: Mapping[str, Any]) -> float:
     return round(sum(u["cost"] for u in row["use"]) + row["power"] + row["wear"], 4)
 
@@ -1011,6 +1042,6 @@ def _print(raw: Mapping[str, Any]) -> dict[str, Any]:
         "power": _number(raw["power"], -1e6, 1e6) or 0.0,
         "measured": bool(raw["measured"]),
         "wear": _number(raw["wear"], 0, 1e6) or 0.0,
-        "outcome": raw["outcome"],
+        **_result(raw),
         **({"photo": raw["photo"]} if PHOTO.match(str(raw.get("photo") or "")) else {}),
     }

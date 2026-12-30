@@ -170,7 +170,8 @@ async def _remove_job(mate: PrintMate, data: dict[str, Any]) -> Any:
 
 async def _add_print(mate: PrintMate, data: dict[str, Any]) -> Any:
     raw = data["print"]
-    allowed = {k: raw.get(k) for k in ("printer", "name", "start", "end", "use", "outcome")}
+    fields = ("printer", "name", "start", "end", "use", "outcome", "reason")
+    allowed = {k: raw.get(k) for k in fields}
     row = mate.book.add_print(allowed)
     await mate.tell_low()
     return await _save(mate, row["id"])

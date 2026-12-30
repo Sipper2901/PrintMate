@@ -295,3 +295,21 @@ async def test_fortryd(hass, entry, hass_ws_client) -> None:
     key = (await ask(ws, "remove_print", {"id": row, "back": True}))["result"]["undo"]
     mate.book.spools[spool]["left"] = 1
     assert not await mate.undo(key) and not mate.book.prints
+
+
+async def test_aarsagen_kan_vaelges_i_beskeden(hass, entry) -> None:
+    mate, sent = entry.runtime_data, async_mock_service(hass, "notify", "mobile_app_a")
+    mate.book.set_settings({"phones": ["mobile_app_a"]})
+    key = mate.book.save_printer({"name": "P1", "tell": True})
+    now = mate.now.isoformat()
+    raw = {"printer": key, "name": "Vase", "start": now, "end": now, "use": []}
+    row = mate.book.add_print({**raw, "outcome": "failed"})
+    await mate._finished(key, row)
+    await hass.async_block_till_done()
+    first = sent[0].data["data"]["actions"][0]["action"]
+    for action in (first, "PRINTMATE_WHY_loose:ffffffffffff", "PRINTMATE_WHY_x"):
+        hass.bus.async_fire("mobile_app_notification_action", {"action": action})
+    await hass.async_block_till_done()
+    assert mate.book.find_print(row["id"])["reason"] == "loose"
+    await mate._finished(key, mate.book.add_print({**raw, "outcome": "done"}))
+    assert not sent[1].data["data"].get("actions")

@@ -14,12 +14,18 @@ test("alle tekster findes på begge sprog og bliver brugt", () => {
     assert.ok(pair.every(Boolean), key);
     const holes = (s) => (s.match(/\{\w+\}/g) || []).sort().join();
     assert.equal(holes(pair[0]), holes(pair[1]), key);
-    if (/^(e|f|c|why)_/.test(key) || key === "cardTitle") continue; // sat sammen af to dele, eller kortets opsætning
+    if (/^(e|f|c|why|r|h)_/.test(key) || key === "cardTitle") continue; // sat sammen af to dele, eller kortets opsætning
     assert.ok(code.includes(`"${key}"`), `${key} bruges ikke`);
   }
   for (const [, key] of code.matchAll(/this\.t\("(\w+)"/g)) assert.ok(TEXT[key], key);
   for (const [, key] of code.matchAll(/this\.field\("(\w+)"/g)) assert.ok(TEXT[key], key);
   for (const [, key] of code.matchAll(/say\([\w.]+, "(\w+)"/g)) assert.ok(TEXT[key], key);
+});
+test("årsagerne er de samme som i Python, og alle har en tekst", () => {
+  const list = (text, start) => [...text.split(start)[1].split(/[)\]]/)[0].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  const mine = list(read("frontend/printmate.js"), "const REASONS = [");
+  assert.deepEqual(mine, list(read("book.py"), "\nREASONS = ("));
+  for (const r of mine) assert.ok(TEXT[`r_${r}`], r);
 });
 test("materialer er de samme som i Python", () => {
   const rows = [...read("book.py").split("DENSITY = {")[1].split("}")[0].matchAll(/"(\w+)": ([\d.]+)/g)].map((m) => [m[1], +m[2]]);

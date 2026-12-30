@@ -25,7 +25,7 @@
 - 🎨 **Flere farver.** Op til 32 pladser, fx en AMS eller en Prusa XL med fem hoveder.
 - 🔔 **Besked på telefonen**, når et print er færdigt, med pris og tid.
 - 📷 **Billede af hvert print.** Har printeren et kamera, bliver der taget et billede, når printet er slut. Du kan også selv sætte et på.
-- 📊 **Hvor tit går det galt?** Se for hvert materiale og hver printer, hvor mange prints der er mislykket, og hvad det har kostet.
+- 📊 **Hvor tit går det galt?** Se for hvert materiale og hver printer, hvor mange prints der er mislykket, og hvad det har kostet. Vælg også, **hvorfor** det gik galt, fx at det løsnede sig fra pladen. Så ser du, hvad der driller mest, og får et råd. Årsagen kan vælges direkte i beskeden på telefonen.
 - 💾 **Eksport og import** af det hele som én fil. Billederne er kun med i den samlede backup under ✨.
 - 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
 
