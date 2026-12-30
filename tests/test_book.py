@@ -339,6 +339,25 @@ def test_hvor_tit_det_gaar_galt() -> None:
     assert again.stats()["materials"][0] == pla
 
 
+def test_hvorfor_gik_det_galt() -> None:
+    book, key, a, _ = setup()
+    one = a_print(book, key, a, 50, outcome="failed", reason="loose")
+    two = a_print(book, key, a, 50, outcome="failed", reason="noget")
+    three = a_print(book, key, a, 50, outcome="done", reason="loose")
+    assert [p.get("reason") for p in book.prints] == ["loose", None, None]
+    assert [(r["reason"], r["count"]) for r in book.stats()["reasons"]] == [("loose", 1), ("", 1)]
+    book.why(two, "clog")
+    book.why(one, "clog")
+    again = Book.restore(json.loads(json.dumps(book.dump())))
+    [row] = again.stats()["reasons"]
+    assert row["reason"] == "clog" and row["count"] == 2 and row["lost"] > 0
+    for print_, reason in ((three, "clog"), (one, "x"), ("ffffffffffff", "clog")):
+        with pytest.raises(BookError):
+            book.why(print_, reason)
+    book.fix_print({**book.find_print(one), "outcome": "done"})  # det gik alligevel
+    assert "reason" not in book.find_print(one)
+
+
 def test_kun_de_nyeste_billeder_bliver_gemt(monkeypatch) -> None:
     monkeypatch.setattr("custom_components.printmate.book.MAX_PHOTOS", 2)
     book, key, a, _ = setup()

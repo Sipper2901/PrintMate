@@ -5,6 +5,7 @@ import { averageWatts, price } from "./calc.js";
 import { estimate, paint, readAny } from "./model.js";
 import { DENSITY, TEXT, say } from "./text.js";
 
+const REASONS = ["loose", "spaghetti", "clog", "runout", "warp", "shift", "stopped", "other"]; // de samme som i book.py
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const toNumber = (v) => parseFloat(String(v ?? "").replace(",", "."));
 const CSS = `
@@ -79,7 +80,8 @@ label.check input { width: 22px; min-height: 22px; margin: 0; flex: none; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; margin-top: 8px; }
 summary::before { content: "▸"; margin-right: 8px; }
 details[open] > summary::before { content: "▾"; }
-.toast { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); padding: 12px 18px; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; }
+#toast { position: fixed; inset: auto; left: 50%; bottom: 88px; transform: translateX(-50%); margin: 0; padding: 12px 18px; border: 0; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; width: max-content; }
+#toast:empty { display: none; }
 .badge { padding: 4px 12px; border-radius: 20px; color: #fff; font-weight: 600; white-space: nowrap; }
 .best { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--pm-soft); line-height: 1.6; }
 .row .t small b { display: inline; }
@@ -138,7 +140,7 @@ class Base extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${CSS}${lookCss("--pm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status"></div>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}${lookCss("--pm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status" popover="manual"></div>`;
     this.main = this.shadowRoot.getElementById("main");
     this.dialog = this.shadowRoot.querySelector("dialog");
     this.shadowRoot.addEventListener("click", (e) => {
@@ -254,12 +256,16 @@ class Base extends HTMLElement {
 
   toast(text) {
     const el = this.shadowRoot.getElementById("toast");
-    el.className = "toast";
+    if (el.showPopover) {
+      // Øverst, også over et åbent vindue
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.showPopover();
+    }
     el.textContent = text;
     clearTimeout(this.toasting);
     this.toasting = setTimeout(() => {
-      el.className = "";
       el.textContent = "";
+      if (el.hidePopover && el.matches(":popover-open")) el.hidePopover();
     }, 3500);
   }
 
@@ -555,6 +561,7 @@ class PrintMatePanel extends Base {
       const hours = (new Date(p.end) - new Date(p.start)) / 36e5;
       const sum = p.use.reduce((n, u) => n + u.grams, 0);
       return `<button class="card link" style="display:block;width:100%;padding:14px;border:1px solid var(--line);background:var(--card)" data-act="edit-print" data-id="${esc(p.id)}"><div class="top"><div class="t"><b>${p.outcome === "failed" ? "❌ " : ""}${p.photo ? "📷 " : ""}${esc(p.name || say(this.lang, "unnamed"))}</b><small>${esc([this.time(p.start), p.printer_name, this.hours(hours)].filter(Boolean).join(" · "))}</small></div><b>${esc(this.money(p.cost))}</b></div>
+        ${p.outcome === "failed" ? `<small>${p.reason ? this.t(`r_${p.reason}`) : `❔ ${this.t("whyAsk")}`}</small>` : ""}
         <div style="margin-top:8px">${p.use.map((u) => `${this.dot(u)} ${esc(u.name || say(this.lang, "noSpool"))} ${esc(this.g(u.grams))}`).join(" &nbsp; ") || `<span class="warn">${this.t("missing")}</span>`}</div>
         <small>${this.t("split", { filament: this.money(p.use.reduce((n, u) => n + u.cost, 0)), power: `${this.money(p.power)}${p.measured || !p.power ? "" : ` (${say(this.lang, "guessed")})`}`, wear: this.money(p.wear) })}${sum && p.use.length > 1 ? ` · ${esc(this.g(sum))}` : ""}</small></button>`;
     }).join("") || `<div class="empty">${this.t("noPrints")}</div>`}`;
@@ -562,13 +569,18 @@ class PrintMatePanel extends Base {
 
   /** Hvor tit det går galt, for hvert materiale og hver printer. */
   statsView() {
-    const { materials, printers } = this.data.stats;
-    if (!materials.length && !printers.length) return "";
+    const { materials, printers, reasons } = this.data.stats;
+    if (!materials.length && !printers.length && !reasons.length) return "";
+    const most = Math.max(1, ...reasons.map((r) => r.count));
+    const known = reasons.filter((r) => r.reason);
+    const tip = known.length && TEXT[`h_${known[0].reason}`] ? `<p>💡 ${this.t(`h_${known[0].reason}`)}</p>` : "";
+    // Er der ikke valgt en årsag på noget endnu, er der ikke noget at sammenligne
+    const why = !reasons.length ? "" : `<h3>${this.t("why")}</h3>${known.length ? reasons.map((r) => `<div class="score"><div><b>${this.t(r.reason ? `r_${r.reason}` : "whyNone")}</b><span>${this.t(r.count === 1 ? "whyOnce" : "whyTimes", { n: r.count, cost: this.money(r.lost) })}</span></div><div class="bar" aria-hidden="true"><i style="width:${Math.round((r.count / most) * 100)}%"></i></div></div>`).join("") + tip : `<p>${this.t("whyAsk")}</p>`}`;
     const list = (rows) => rows.map((r) => {
       const share = Math.round((r.failed / r.runs) * 100);
       return `<div class="score"><div><b>${esc(r.name)}</b><span>${this.t(r.runs === 1 ? "stRun" : "stRuns", { n: r.runs })}</span></div><div class="bar" role="img" aria-label="${this.t("stFailed", { n: r.failed, share })}"><i style="width:${share}%"></i></div><small>${r.failed ? `${this.t("stFailed", { n: r.failed, share })}${r.grams ? ` · ${this.t("stLost", { grams: this.g(r.grams), cost: this.money(r.lost) })}` : ""}` : this.t("stGood")}</small></div>`;
     }).join("");
-    return `<details class="card" style="padding:4px 14px 10px" ${this.statsOpen ? "open" : ""}><summary data-act="stats">📊 ${this.t("stats")}</summary>${materials.length ? `<h3>${this.t("material")}</h3>${list(materials)}` : ""}${printers.length > 1 ? `<h3>${this.t("printer")}</h3>${list(printers)}` : ""}</details>`;
+    return `<details class="card" style="padding:4px 14px 10px" ${this.statsOpen ? "open" : ""}><summary data-act="stats">📊 ${this.t("stats")}</summary>${materials.length ? `<h3>${this.t("material")}</h3>${list(materials)}` : ""}${printers.length > 1 ? `<h3>${this.t("printer")}</h3>${list(printers)}` : ""}${why}</details>`;
   }
 
   hours(n) {
@@ -603,10 +615,13 @@ class PrintMatePanel extends Base {
       ${this.field("name", p.name, 'maxlength="200"')}
       ${isNew ? `<label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], first)}</select></label><div class="two">${this.field("started", local(Date.now()), 'type="datetime-local" required')}${this.field("hours", "", 'inputmode="decimal"')}</div>` : ""}
       <label>${this.t("outcome")}<select name="outcome">${this.options([["done", say(this.lang, "done")], ["failed", say(this.lang, "failed")]], p.outcome || "done")}</select></label>
+      <label id="why" ${p.outcome === "failed" ? "" : "hidden"}>${this.t("why")}<select name="reason">${this.options([["", say(this.lang, "whyNone")], ...REASONS.map((r) => [r, say(this.lang, `r_${r}`)])], p.reason || "")}</select></label>
       <h3>${this.t("usedFilament")}</h3><div class="lines">${use.map((u) => this.useLine(u.spool, u.grams, u.name)).join("")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
       ${isNew ? "" : `<div id="photo"></div>`}<p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div>
       ${isNew ? "" : `<div class="acts"><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}" data-back="1">${this.t("removeBack")}</button><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}">${this.t("removeKeep")}</button></div>`}</form>`, isNew ? null : () => this.drawPhoto(p.id));
     if (!isNew) this.drawPhoto(p.id);
+    const { outcome } = this.dialog.querySelector("form").elements;
+    outcome.addEventListener("change", () => (this.dialog.querySelector("#why").hidden = outcome.value !== "failed"));
     if (isNew) {
       // Printet er lige blevet færdigt, indtil man selv vælger en anden start
       const { started, hours } = this.dialog.querySelector("form").elements;
@@ -618,7 +633,7 @@ class PrintMatePanel extends Base {
       });
     }
     this.onSave = async (data) => {
-      const row = { name: data.get("name"), outcome: data.get("outcome"), use: this.lines(data) };
+      const row = { name: data.get("name"), outcome: data.get("outcome"), reason: data.get("reason"), use: this.lines(data) };
       let ok;
       if (isNew) {
         const start = new Date(data.get("started"));

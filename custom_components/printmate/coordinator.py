@@ -31,6 +31,7 @@ POWER = {"W": 1, "kW": 1000, "MW": 1_000_000}
 ENERGY = {"Wh": 0.001, "kWh": 1, "MWh": 1000}
 WEIGHT = {"g": 1, "kg": 1000}
 LENGTH = {"mm": 1, "cm": 10, "m": 1000}
+WHY = "PRINTMATE_WHY_"  # og så årsagen, et kolon og printet
 HOLD, GO, DRIED = "PRINTMATE_HOLD_", "PRINTMATE_GO_", "PRINTMATE_DRIED_"  # knapperne på beskeden
 AHEAD = timedelta(hours=24)  # så længe må et print i køen vente på billig strøm
 TRAY = re.compile(r"^AMS (\d+) Tray (\d+)$")
@@ -38,6 +39,9 @@ SAY = {
     "backup": ("{spools} ruller og {prints} print", "{spools} spools and {prints} prints"),
     "done": ("{name} er færdig", "{name} is done"),
     "failed": ("{name} blev afbrudt", "{name} was interrupted"),
+    "why_loose": ("Løsnede sig", "Came loose"),
+    "why_spaghetti": ("Spaghetti", "Spaghetti"),
+    "why_clog": ("Dysen stoppet", "Clogged nozzle"),
     "print": ("Printet", "The print"),
     "cost": ("Det kostede {cost} og tog {time}.", "It cost {cost} and took {time}."),
     "ask": (
@@ -430,6 +434,12 @@ class PrintMate:
             if key in self.book.spools:
                 await self.dried(key)
             return
+        if action.startswith(WHY):
+            reason, _, key = action.removeprefix(WHY).partition(":")
+            with suppress(BookError):  # printet er slettet eller rettet siden
+                self.book.why(key, reason)
+                await self.changed()
+            return
         for start, what in ((HOLD, "hold"), (GO, "go")):
             key = action.removeprefix(start)
             printer = self.book.printers.get(key)
@@ -777,8 +787,15 @@ class PrintMate:
             else:
                 text = self.say("ask", time=time)
             title = self.say(row["outcome"], name=name)
-            level = "now" if row["outcome"] == "failed" else "normal"
-            await self._push(title, text, f"printmate-{key}", level, **self._help(key))
+            failed = row["outcome"] == "failed"
+            extra = self._help(key)
+            if failed:
+                extra["actions"] = [
+                    {"action": f"{WHY}{reason}:{row['id']}", "title": self.say(f"why_{reason}")}
+                    for reason in ("loose", "spaghetti", "clog")
+                ]
+            level = "now" if failed else "normal"
+            await self._push(title, text, f"printmate-{key}", level, **extra)
         if printer and self.book.settings["photos"] and self._photo(printer):
             # Kameraet kan være langsomt, og beskeden skal ikke vente på det
             work = self._snap(row["id"], printer["camera"])

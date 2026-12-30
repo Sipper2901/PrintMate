@@ -25,7 +25,7 @@
 - 🎨 **Several colours.** Up to 32 slots, such as an AMS or a Prusa XL with five heads.
 - 🔔 **A message on your phone** when a print is done, with cost and time.
 - 📷 **A picture of every print.** If the printer has a camera, a picture is taken when the print ends. You can also add one yourself.
-- 📊 **How often does it fail?** See for each material and printer how many prints have failed, and what it has cost.
+- 📊 **How often does it fail?** See for each material and printer how many prints have failed, and what it has cost. Also choose **why** it failed, such as coming off the plate. Then you see what goes wrong most often and get a tip. You can choose the reason straight from the message on your phone.
 - 💾 **Export and import** of everything as one file. The pictures are only in the shared backup under ✨.
 - 🎨 **Your own look.** Tap the palette at the top and choose colour, style and light or dark. It follows you on every screen.
 

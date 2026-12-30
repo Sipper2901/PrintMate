@@ -40,6 +40,19 @@ async def run(first: Any, house: Any, base: str) -> None:
     await page.locator(".score", has_text="TPU").get_by_text("33").first.wait_for()
     await shot("statistik")
 
+    # Hvorfor det gik galt: feltet er der kun, når printet mislykkedes
+    await page.locator("[data-act=edit-print]", has_text="❌ Prøveprint").first.click()
+    box = page.locator("dialog[open]")
+    await box.locator("[name=outcome]").select_option("done")
+    await box.locator("[name=reason]").wait_for(state="hidden")
+    await box.locator("[name=outcome]").select_option("failed")
+    await box.locator("[name=reason]").select_option("loose")
+    await box.locator(".btn.go").click()
+    await box.wait_for(state="hidden")
+    await page.locator("summary[data-act=stats]").scroll_into_view_if_needed()
+    await page.locator("details.card", has_text="💡").wait_for()
+    await shot("aarsag")
+
     await page.locator("[data-act=edit-print]", has_text="Prøveprint").first.click()
     file = page.locator("dialog[open] #photo input[type=file]")
     await file.set_input_files({"name": "x.jpg", "mimeType": "image/jpeg", "buffer": b"no"})
