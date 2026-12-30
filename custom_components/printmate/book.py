@@ -33,7 +33,7 @@ DRY = {
 SETTINGS: dict[str, Any] = {
     "price": "", "kwh": 2.5, "phones": [], "labour": 0.0, "minutes": 0.0, "profit": 50.0,
     "waste": 5.0, "vat": 25.0, "auto_shop": True, "voice": True, "dry": True, "photos": True,
-    "budget": 0.0,
+    "budget": 0.0, "quote": "",
 }  # fmt: skip
 NEAR = 0.8  # så meget af månedens budget må være brugt, før vi siger til
 MAX_WAIT = 20  # planlagte starter
@@ -813,6 +813,8 @@ class Book(Orders, Parts):
             if name in raw:
                 value = plain(raw[name]) if name == "budget" else raw[name]
                 new[name] = number_of(value, 0, top) or 0.0
+        if "quote" in raw:  # det, der står nederst på et prisoverslag
+            new["quote"] = str(raw["quote"] or "").strip()[:500].strip()
         for name in ("auto_shop", "voice", "dry", "photos"):
             if name in raw:
                 new[name] = raw[name] is True

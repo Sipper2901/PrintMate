@@ -13,6 +13,12 @@ PIXEL = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 
+PAPER = """() => { window.open = () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const page = frame.contentWindow;
+  page.print = () => { window.printed = page.document.body.innerText; };
+  return page; }; }"""
+
 
 async def run(first: Any, house: Any, base: str) -> None:
     bad: list[str] = []
@@ -118,6 +124,37 @@ async def run(first: Any, house: Any, base: str) -> None:
     await page.locator("[data-act=tab][data-id=calc]").click()
     await page.locator("[data-act=price-order]").click()
     await sheet.locator("[name=who]").wait_for()
+    await sheet.locator("[data-act=close]").first.click()
+    # Et prisoverslag fra beregneren, der også bliver til en bestilling. Kun én, selv om der
+    # bliver trykket to gange
+    await page.locator("[data-act=price-quote]").click()
+    await sheet.locator("[name=name]").fill("Prøvevase <b>")
+    await sheet.locator("[name=who]").fill("Mormor")
+    await sheet.locator("[name=count]").fill("4")
+    await sheet.locator("[name=price]").fill("1.250,50")
+    await sheet.locator("[name=words]").fill("Betal, når du henter den.")
+    await shot("prisoverslag")
+    await page.evaluate(PAPER)
+    await sheet.locator("button[value=paper]").click()
+    await page.wait_for_function("window.printed")
+    paper = await page.evaluate("window.printed")
+    for text in ("Prisoverslag", "Prøvevase <b>", "Mormor", "1.250,50", "312,63", "Betal, når"):
+        assert text in paper, paper
+    await page.evaluate("""() => Object.defineProperty(navigator, "clipboard",
+        { value: { writeText: async (x) => { window.copied = x; } } })""")
+    await sheet.locator("button[value=text]").click()
+    await page.wait_for_function("window.copied")
+    assert "Prøvevase <b>" in await page.evaluate("window.copied")
+    await page.wait_for_timeout(500)
+    await sheet.locator("[data-act=close]").first.click()
+    await page.locator("[data-act=tab][data-id=now]").click()
+    mine = page.locator(".row", has_text="Prøvevase")
+    await mine.wait_for()
+    assert await mine.count() == 1
+    await mine.locator("[data-act=edit-order]").click()
+    await sheet.locator("[data-act=quote]").click()
+    assert await sheet.locator("[name=words]").input_value() == "Betal, når du henter den."
+    await sheet.locator("[data-act=edit-order]").click()
     await sheet.locator("[data-act=close]").first.click()
     # En dyse, og et print, der hører til en bestilling
     await page.locator("[data-act=tab][data-id=now]").click()

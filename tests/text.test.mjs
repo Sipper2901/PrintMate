@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { DENSITY, TEXT, say } from "../custom_components/printmate/frontend/text.js";
 import { averageWatts, price } from "../custom_components/printmate/frontend/calc.js";
+import { amount, later } from "../custom_components/printmate/frontend/quote.js";
 
 const root = new URL("../custom_components/printmate/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), "utf8");
 
 test("alle tekster findes på begge sprog og bliver brugt", () => {
-  const code = ["printmate", "orders", "labels", "parts"].map((x) => read(`frontend/${x}.js`)).join("\n");
+  const code = ["printmate", "orders", "quote", "labels", "parts"].map((x) => read(`frontend/${x}.js`)).join("\n");
   for (const [key, pair] of Object.entries(TEXT)) {
     assert.equal(pair.length, 2, key);
     assert.ok(pair.every(Boolean), key);
@@ -35,6 +36,12 @@ test("materialer er de samme som i Python", () => {
 test("fejlkoder har en tekst", () => {
   for (const file of ["book.py", "fields.py", "orders.py", "parts.py", "__init__.py", "coordinator.py"]) for (const [, key] of read(file).matchAll(/BookError\("(\w+)"\)/g)) assert.ok(TEXT[`e_${key}`], key);
   for (const file of ["slice.js", "model.js"]) for (const [, key] of read(`frontend/${file}`).matchAll(/new Error\("(\w+)"\)/g)) assert.ok(TEXT[`f_${key}`], key);
+});
+test("prisoverslagets dage og beløb", () => {
+  assert.equal(later("2026-12-30", 14), "2027-01-13");
+  assert.equal(later("2028-02-28", 2), "2028-03-01");
+  assert.deepEqual(["1.250,50", "1,250.50", "1.500", "12,5", "75", "0", "1 000"].map(amount), [1250.5, 1250.5, 1500, 12.5, 75, 0, 1000]);
+  assert.deepEqual(["", "abc", "-5", "1e3", undefined].map(amount), [null, null, null, null, null]);
 });
 test("pris", () => {
   const c = price({ use: [{ grams: 100, rate: 0.2 }], hours: 5, watts: 200, kwh: 2, wear: 1, count: 3 }, { waste: 10, labour: 200, minutes: 6, profit: 50, vat: 25 });
