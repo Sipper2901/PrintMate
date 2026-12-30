@@ -20,6 +20,20 @@ def text_of(value: Any, size: int = 80) -> str:
     return " ".join(str(value or "").split())[:size].strip()
 
 
+DOTS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?")
+COMMAS = re.compile(r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?")
+
+
+def plain(value: Any) -> Any:
+    """Beløb, som folk skriver dem: "1.500", "1.250,50", "1,500" og "1,250.50" med tusinder."""
+    if not isinstance(value, str):
+        return value
+    found = "".join(value.split())
+    if COMMAS.fullmatch(found):
+        return found.replace(",", "")
+    return found.replace(".", "") if DOTS.fullmatch(found) else found
+
+
 def number_of(value: Any, low: float, top: float) -> float | None:
     if value in (None, ""):
         return None

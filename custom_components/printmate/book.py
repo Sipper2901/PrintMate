@@ -9,7 +9,7 @@ from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from .fields import ROW_ID, BookError, date_of, new_id, number_of, text_of, total
+from .fields import ROW_ID, BookError, date_of, new_id, number_of, plain, text_of, total
 from .orders import Orders
 from .parts import MAX_PARTS, Parts
 
@@ -144,8 +144,8 @@ class Book(Orders, Parts):
             raise BookError("full")
         material = raw.get("material") if raw.get("material") in DENSITY else "Other"
         color = str(raw.get("color") or "").casefold()
-        net = number_of(raw.get("net"), 1, 100_000) or 1000
-        left = number_of(raw.get("left"), 0, 100_000)
+        net = number_of(plain(raw.get("net")), 1, 100_000) or 1000
+        left = number_of(plain(raw.get("left")), 0, 100_000)
         row = {
             "name": text_of(raw.get("name")) or material,
             "brand": text_of(raw.get("brand")),
@@ -153,10 +153,10 @@ class Book(Orders, Parts):
             "color": color if COLOR.match(color) else "#808080",
             "net": net,
             "left": net if left is None else left,
-            "price": number_of(raw.get("price"), 0, 1_000_000) or 0.0,
+            "price": number_of(plain(raw.get("price")), 0, 1_000_000) or 0.0,
             "density": number_of(raw.get("density"), 0.1, 20) or DENSITY[material],
             "diameter": number_of(raw.get("diameter"), 0.5, 10) or 1.75,
-            "low": number_of(raw.get("low"), 0, 100_000),
+            "low": number_of(plain(raw.get("low")), 0, 100_000),
             "note": str(raw.get("note") or "").strip()[:500].strip(),
             "told": bool(old.get("told")),
             "shopped": bool(old.get("shopped")),
@@ -811,7 +811,8 @@ class Book(Orders, Parts):
                 "budget": 1_000_000}  # fmt: skip
         for name, top in {**tops, "vat": 100}.items():
             if name in raw:
-                new[name] = number_of(raw[name], 0, top) or 0.0
+                value = plain(raw[name]) if name == "budget" else raw[name]
+                new[name] = number_of(value, 0, top) or 0.0
         for name in ("auto_shop", "voice", "dry", "photos"):
             if name in raw:
                 new[name] = raw[name] is True
