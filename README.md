@@ -17,6 +17,8 @@
 - ⚠️ **Besked før det går galt.** Få at vide, når en rulle snart er tom, eller når der mangler filament til det print, der kører.
 - 📋 **Printkø.** Læg prints i kø, så finder PrintMate en rulle, der rækker, en ledig printer og det billigste tidspunkt med [WattMate](https://github.com/Sipper2901/WattMate). Du får besked, når det er tid. Du starter selv printet.
 - 📦 **Bestillinger.** Skriv op, hvem der skal have hvad, prisen, fristen, og om det er betalt. Du får besked dagen før fristen, hvis det ikke er printet. Under **Pris** kan du lave en bestilling direkte fra salgsprisen.
+- 💵 **Hvad tjener du på det?** Vælg bestillingen på printet, så trækkes filament, strøm og slid fra prisen, også for de prints, der gik galt. Printer du bestillingen fra køen, sker det af sig selv. Beløbet er før moms og skat.
+- 🔩 **Dyser og plader.** Se, hvilken dyse og plade der sidder i printeren, og hvor mange timer de har kørt. Få besked, når de bør skiftes, og tryk *Den er skiftet*.
 - 📷 **Kamera og pause.** Se printet på kortet og i beskeden, og sæt det på pause derfra, når printerens integration har kamera og knapper.
 - 🛑 **Gået i stå.** Få besked med det samme, når printeren selv går på pause.
 - 🎙️ **Spørg Assist:** *Hvor langt er printet?*, *Hvor meget filament er der tilbage?* eller *Sæt printeren på pause*.

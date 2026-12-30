@@ -170,10 +170,11 @@ async def _remove_job(mate: PrintMate, data: dict[str, Any]) -> Any:
 
 async def _add_print(mate: PrintMate, data: dict[str, Any]) -> Any:
     raw = data["print"]
-    fields = ("printer", "name", "start", "end", "use", "outcome", "reason")
+    fields = ("printer", "name", "start", "end", "use", "outcome", "reason", "order")
     allowed = {k: raw.get(k) for k in fields}
     row = mate.book.add_print(allowed)
     await mate.tell_low()
+    await mate.tell_parts()
     return await _save(mate, row["id"])
 
 
@@ -275,7 +276,26 @@ async def _remove_order(mate: PrintMate, data: dict[str, Any]) -> Any:
     return await _save(mate)
 
 
+async def _part(mate: PrintMate, data: dict[str, Any]) -> Any:
+    key = mate.book.save_part(data["part"], mate.now)
+    await mate.tell_parts()
+    return await _save(mate, key)
+
+
+async def _fresh_part(mate: PrintMate, data: dict[str, Any]) -> Any:
+    mate.book.fresh_part(str(data["id"]), mate.now)
+    return await _save(mate)
+
+
+async def _remove_part(mate: PrintMate, data: dict[str, Any]) -> Any:
+    mate.book.remove_part(str(data["id"]))
+    return await _save(mate)
+
+
 ACTIONS: dict[str, Action] = {
+    "part": _part,
+    "fresh_part": _fresh_part,
+    "remove_part": _remove_part,
     "order": _order,
     "order_state": _order_state,
     "order_paid": _order_paid,

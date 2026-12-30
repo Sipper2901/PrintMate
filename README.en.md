@@ -17,6 +17,8 @@
 - ⚠️ **A warning before it goes wrong.** Know when a spool is almost empty, or when the running print needs more filament than you have.
 - 📋 **Print queue.** Queue your prints, and PrintMate finds a spool with enough on it, a free printer and the cheapest time with [WattMate](https://github.com/Sipper2901/WattMate). You are told when it is time. You start the print yourself.
 - 📦 **Orders.** Write down who wants what, the price, the deadline and whether it is paid. You are told the day before the deadline if it isn't printed. Under **Price** you can make an order straight from the sale price.
+- 💵 **What do you earn on it?** Choose the order on the print, and filament, power and wear are taken off the price, also for the prints that failed. If you print the order from the queue, it happens by itself. The amount is before VAT and tax.
+- 🔩 **Nozzles and plates.** See which nozzle and plate are in the printer, and how many hours they have run. Be told when they should be replaced, and tap *It's replaced*.
 - 📷 **Camera and pause.** See the print on the card and in the message, and pause it from there, when the printer's integration has a camera and buttons.
 - 🛑 **Stopped.** Get a message right away when the printer pauses by itself.
 - 🎙️ **Ask Assist:** *How far is the print?*, *How much filament is left?* or *Pause the printer*.
