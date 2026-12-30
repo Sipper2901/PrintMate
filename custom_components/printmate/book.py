@@ -39,6 +39,7 @@ LATE = timedelta(hours=6)  # så gammel en plan bliver ikke sagt
 GONE = timedelta(minutes=30)  # så længe må en printer være væk, før printet regnes for slut
 CALM = timedelta(minutes=2)  # nogle printere siger kort "ledig" midt i et print
 GAP = timedelta(minutes=5)
+LONG = timedelta(days=60)  # så længe kan et print højst vare
 TOP = 20_000  # watt. Et større tal er en fejl i måleren
 
 
@@ -53,7 +54,7 @@ class BookError(ValueError):
 
 
 def _text(value: Any, size: int = 80) -> str:
-    return " ".join(str(value or "").split())[:size]
+    return " ".join(str(value or "").split())[:size].strip()
 
 
 def _number(value: Any, low: float, top: float) -> float | None:
@@ -181,7 +182,7 @@ class Book:
             "density": _number(raw.get("density"), 0.1, 20) or DENSITY[material],
             "diameter": _number(raw.get("diameter"), 0.5, 10) or 1.75,
             "low": _number(raw.get("low"), 0, 100_000),
-            "note": str(raw.get("note") or "").strip()[:500],
+            "note": str(raw.get("note") or "").strip()[:500].strip(),
             "told": bool(old.get("told")),
             "shopped": bool(old.get("shopped")),
             "opened": _date(raw.get("opened", old.get("opened"))),
@@ -258,6 +259,11 @@ class Book:
         slots = [str(s or "") for s in raw.get("slots") or [""]][:MAX_SLOTS]
         if any(s and s not in self.spools for s in slots):
             raise BookError("gone")
+        # Den samme rulle kan kun sidde ét sted
+        slots = [s if s not in slots[:i] else "" for i, s in enumerate(slots)]
+        for other, printer in self.printers.items():
+            if other != key:
+                printer["slots"] = ["" if s in slots else s for s in printer["slots"]]
         meter = _text(raw.get("meter"), 255)
         row = {
             "name": name,
@@ -496,9 +502,10 @@ class Book:
             use = self._read_usage(printer, run, part)
         return self.add_print(
             {
-                "printer": key, "name": run["name"], "start": run["start"],
-                "end": _iso(max(end, _time(run["start"]))),
-                "use": [{"spool": s, "grams": g} for s, g in use],
+                # En sensor, der hænger eller måler forkert, må ikke stå i vejen
+                "printer": key, "name": run["name"], "end": _iso(end),
+                "start": _iso(min(max(_time(run["start"]), end - LONG), end)),
+                "use": [{"spool": s, "grams": min(max(g, 0), 100_000)} for s, g in use],
                 "kwh": run["kwh"] if run["metered"] else None,
                 "power": run["power"] if run["metered"] else None,
                 "outcome": outcome,
@@ -540,7 +547,7 @@ class Book:
             start, end = _time(raw["start"]), _time(raw["end"])
         except (KeyError, ValueError) as err:
             raise BookError("time") from err
-        if not timedelta(0) <= end - start <= timedelta(days=60):
+        if not timedelta(0) <= end - start <= LONG:
             raise BookError("time")
         hours = (end - start) / timedelta(hours=1)
         kwh, power = raw.get("kwh"), raw.get("power")
@@ -829,9 +836,14 @@ class Book:
                 left = float(spool["left"])
                 if not ROW_ID.match(key) or not math.isfinite(left):
                     raise BookError("backup")
-                new = book.save_spool({**spool, "id": "", "left": min(max(left, 0), 1e5)})
-                book.spools[key] = {**book.spools.pop(new), "told": bool(spool["told"]),
-                                    "dry_told": bool(spool["dry_told"])}  # fmt: skip
+                new = book.save_spool({**spool, "id": "", "left": None})
+                # Den må gerne være under nul, som når et print har brugt mere, end der var
+                book.spools[key] = {
+                    **book.spools.pop(new),
+                    "left": round(min(max(left, -1e9), 1e9), 4),
+                    "told": bool(spool["told"]),
+                    "dry_told": bool(spool["dry_told"]),
+                }
             for key, printer in raw.printers.items():
                 if not ROW_ID.match(key):
                     raise BookError("backup")
@@ -1034,14 +1046,14 @@ def _print(raw: Mapping[str, Any]) -> dict[str, Any]:
                 "color": u["color"] if COLOR.match(u["color"]) else "#808080",
                 "material": u["material"] if u.get("material") in DENSITY else "",
                 "grams": _number(u["grams"], 0, 100_000) or 0.0,
-                "cost": _number(u["cost"], 0, 1e7) or 0.0,
+                "cost": _number(u["cost"], 0, 1e12) or 0.0,
             }
             for u in raw["use"][:MAX_SLOTS]
         ],
-        "kwh": _number(raw["kwh"], 0, 1e5) or 0.0,
-        "power": _number(raw["power"], -1e6, 1e6) or 0.0,
+        "kwh": _number(raw["kwh"], 0, 1e9) or 0.0,
+        "power": _number(raw["power"], -1e12, 1e12) or 0.0,
         "measured": bool(raw["measured"]),
-        "wear": _number(raw["wear"], 0, 1e6) or 0.0,
+        "wear": _number(raw["wear"], 0, 1e12) or 0.0,
         **_result(raw),
         **({"photo": raw["photo"]} if PHOTO.match(str(raw.get("photo") or "")) else {}),
     }
