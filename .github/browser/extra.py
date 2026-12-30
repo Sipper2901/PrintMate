@@ -142,6 +142,14 @@ async def run(first: Any, house: Any, base: str) -> None:
     await page.locator("[data-act=tab][data-id=now]").click()
     await page.locator(".row", has_text="Prøvelampe").get_by_text("fortjeneste 80").wait_for()
     await shot("fortjeneste")
+    # Er siden forladt, når svaret kommer, må en besked eller et vindue ikke give en fejl
+    await page.evaluate("""() => {
+        const el = document.createElement("printmate-card");
+        const find = (root) => [...root.querySelectorAll("*")].flatMap((x) =>
+            [x, ...(x.shadowRoot ? find(x.shadowRoot) : [])]);
+        el._hass = find(document).find((x) => x.localName === "printmate-panel")._hass;
+        el.toast("x"); el.open("<p>x</p>");
+    }""")
     # Browseren skriver selv, at det forkerte billede blev afvist. Andet må der ikke være
     assert all("415" in line for line in bad), bad
     await page.close()
