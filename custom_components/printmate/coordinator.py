@@ -6,7 +6,7 @@ import logging
 import math
 import re
 from contextlib import suppress
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dis
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util import slugify
 
 from . import copies, hub, mates, photos, post, printers, problems
 from .book import DRY, ENTITIES, HELPERS, Book, BookError, clean_name, total
@@ -32,6 +33,7 @@ ENERGY = {"Wh": 0.001, "kWh": 1, "MWh": 1000}
 WEIGHT = {"g": 1, "kg": 1000}
 LENGTH = {"mm": 1, "cm": 10, "m": 1000}
 WHY = "PRINTMATE_WHY_"  # og så årsagen, et kolon og printet
+TAG = "printmate-"  # mærkerne på rullerne: den her og så rullens id
 HOLD, GO, DRIED = "PRINTMATE_HOLD_", "PRINTMATE_GO_", "PRINTMATE_DRIED_"  # knapperne på beskeden
 AHEAD = timedelta(hours=24)  # så længe må et print i køen vente på billig strøm
 TRAY = re.compile(r"^AMS (\d+) Tray (\d+)$")
@@ -66,6 +68,10 @@ SAY = {
     ),
     "damp_own": ("Den har ligget åbent længe.", "It has been open a long time."),
     "damp_did": ("Den er tørret", "It's dried"),
+    "open": ("Åbn", "Open"),
+    "order": ("{name} til {who}", "{name} for {who}"),
+    "order_soon": ("Skal være klar: {order}", "Due soon: {order}"),
+    "order_text": ("Fristen er {day}, og det er ikke printet.", "It is due {day} and not printed."),
     "low": ("{spool} er næsten tom", "{spool} is almost empty"),
     "now": ("Start {name} nu", "Start {name} now"),
     "cheap": ("Nu er strømmen billigst.", "Power is at its cheapest now."),
@@ -140,7 +146,9 @@ class PrintMate:
         self.hass = hass
         self.entry = entry
         self.book = Book()
-        self.regrets = Undo(lambda: self.book, ("spools", "printers", "prints", "jobs", "queue"))
+        self.regrets = Undo(
+            lambda: self.book, ("spools", "printers", "prints", "jobs", "queue", "orders")
+        )
         self.photos = photos.Photos(hass)
         self.seen: Book | None = None  # en backup, der er set, men ikke valgt endnu
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
@@ -164,6 +172,7 @@ class PrintMate:
         self.entry.async_on_unload(async_dispatcher_connect(self.hass, mates.APPS, self._mates))
         pressed = self.hass.bus.async_listen("mobile_app_notification_action", self._pressed)
         self.entry.async_on_unload(pressed)
+        self.entry.async_on_unload(self.hass.bus.async_listen("tag_scanned", self._scanned))
         self.speak.listen()
         self.entry.async_on_unload(self.speak.stop)
         problems.Problems(self.hass, self.entry, self.problems)
@@ -182,6 +191,10 @@ class PrintMate:
     @property
     def now(self) -> datetime:
         return dt_util.utcnow()
+
+    @property
+    def today(self) -> date:
+        return self.now.astimezone(self.zone).date()
 
     @property
     def zone(self):
@@ -280,16 +293,33 @@ class PrintMate:
                     "url": f"/{PANEL_URL}",
                 }
             )
+        today = self.today.isoformat()
+        for key, order in self.book.orders.items():
+            if order["state"] == "delivered" or not order["due"] or order["due"] > today:
+                continue
+            rows.append(
+                {
+                    "id": key,
+                    "icon": "📦",
+                    "text": self.order_name(order),
+                    "level": "now" if order["due"] < today else "today",
+                    "url": f"/{PANEL_URL}",
+                }
+            )
         return rows
+
+    def order_name(self, order: dict[str, Any]) -> str:
+        name = order["name"] if order["count"] == 1 else f"{order['count']} × {order['name']}"
+        return self.say("order", name=name, who=order["who"]) if order["who"] else name
 
     def search(self) -> list[dict[str, Any]]:
         """Alt, man kan søge i fra ✨-menuen."""
         url, rows = f"/{PANEL_URL}", []
-        for spool in self.book.spools.values():
+        for key, spool in self.book.spools.items():
             about = " ".join(x for x in (spool["brand"], spool["material"]) if x)
             left = self.say("left", grams=max(round(spool["left"]), 0))
             rows.append({"icon": "🧵", "text": spool["name"], "note": f"{about} · {left}",
-                         "words": spool["note"], "url": url})  # fmt: skip
+                         "words": spool["note"], "url": f"{url}?spool={key}"})  # fmt: skip
         rows += [{"icon": "🖨️", "text": p["name"], "url": url} for p in self.book.printers.values()]
         for row in reversed(self.book.prints):
             day = datetime.fromisoformat(row["start"]).astimezone(self.zone)
@@ -298,16 +328,27 @@ class PrintMate:
                     {"icon": "🧱", "text": row["name"], "note": f"{day:%d.%m.%Y}", "url": url}
                 )
         rows += [{"icon": "⏳", "text": r["name"], "url": url} for r in self.book.queue]
+        for order in self.book.orders.values():
+            rows.append({"icon": "📦", "text": self.order_name(order), "words": order["note"],
+                         "url": url})  # fmt: skip
         return rows
 
     def week(self) -> list[dict[str, Any]]:
-        """Filament, der skal tørres de næste syv dage, til ugens overblik."""
+        """Bestillinger og filament, der skal tørres de næste syv dage, til ugens overblik."""
+        last = self.today + timedelta(days=7)
+        orders = [
+            {"icon": "📦", "text": self.order_name(o), "day": o["due"]}
+            for o in self.book.orders.values()
+            if o["state"] != "delivered" and o["due"] and o["due"] <= last.isoformat()
+        ]
         if not self.book.settings["dry"]:
-            return []
-        last = self.now.astimezone(self.zone).date() + timedelta(days=7)
+            return orders
         days = [(s["name"], self.book.dry_day(k)) for k, s in self.book.spools.items()]
-        return [{"icon": "💧", "text": self.say("damp", spool=name), "day": day.isoformat()}
-                for name, day in days if day and day <= last]  # fmt: skip
+        return orders + [
+            {"icon": "💧", "text": self.say("damp", spool=name), "day": day.isoformat()}
+            for name, day in days
+            if day and day <= last
+        ]
 
     async def undo(self, key: Any) -> bool:
         """Læg det, der lige blev slettet, tilbage."""
@@ -758,6 +799,7 @@ class PrintMate:
                 await self._push(title, self.say("cheap"), f"printmate-wait-{row['id']}", "now")
         if (local := self.now.astimezone(self.zone)).hour == 17 and local.minute == 0:
             await self.tell_damp()
+            await self.tell_orders()
         if self.book.queue:
             fresh = self.now.minute % 15 == 0
             if fresh:
@@ -845,6 +887,55 @@ class PrintMate:
             actions = [{"action": DRIED + key, "title": self.say("damp_did")}]
             title = self.say("damp", spool=spool["name"])
             await self._push(title, text, f"printmate-dry-{key}", actions=actions)
+
+    async def tell_orders(self) -> None:
+        """Sig til dagen før, når noget ikke er printet. Uden en telefon huskes intet."""
+        has = self.hass.services.has_service
+        if not any(has("notify", phone) for phone in self.book.settings["phones"]):
+            return
+        if not (found := self.book.orders_due(self.today)):
+            return
+        await self.changed()
+        for key in found:
+            order = self.book.orders.get(key)
+            if order is None:  # slettet, mens vi sendte
+                continue
+            title = self.say("order_soon", order=self.order_name(order))
+            day = f"{date.fromisoformat(order['due']):%d.%m.}"
+            await self._push(title, self.say("order_text", day=day), f"printmate-order-{key}")
+
+    async def _scanned(self, event: Event) -> None:
+        """Et mærke på en rulle blev scannet: vis rullen på den telefon, der gjorde det."""
+        tag = str(event.data.get("tag_id") or "")
+        key = tag.removeprefix(TAG)
+        if not tag.startswith(TAG) or (spool := self.book.spools.get(key)) is None:
+            return
+        device = dr.async_get(self.hass).async_get(str(event.data.get("device_id") or ""))
+        for entry_id in device.config_entries if device else ():
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            if entry is None or entry.domain != "mobile_app":
+                continue
+            phone = f"mobile_app_{slugify(entry.data.get('device_name') or '')}"
+            url = f"/{PANEL_URL}?spool={key}"
+            if str(entry.data.get("os_name") or "").casefold() == "android":
+                # Android kan åbne siden med det samme. En iPhone skal have en besked at trykke på
+                row = {"message": "command_webview", "data": {"command": url}}
+            else:
+                actions = [{"action": "URI", "title": self.say("open"), "uri": url}]
+                data: dict[str, Any] = {"tag": f"printmate-scan-{key}", "actions": actions}
+                data |= {"url": url, "clickAction": url}
+                text = self.say("left", grams=max(round(spool["left"]), 0))
+                row = {
+                    "title": spool["name"],
+                    "message": text,
+                    "data": data,
+                }
+            if self.hass.services.has_service("notify", phone):
+                try:
+                    await post.send(self.hass, phone, row, "now")
+                except HomeAssistantError as err:
+                    _LOGGER.warning("Beskeden til %s kunne ikke sendes: %s", phone, err)
+            return
 
     async def dried(self, key: str) -> None:
         self.book.dried(key, self.now.astimezone(self.zone).date())

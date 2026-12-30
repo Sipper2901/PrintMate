@@ -13,8 +13,10 @@
 - 🖨️ **Alle 3D-printere.** Med integration, kun med en strømmåler eller helt uden forbindelse.
 - 🧵 **Styr på filamentet.** Se, hvad der er tilbage på hver rulle, og hvor den sidder. Du kan også veje dig frem.
 - 💨 **Tørring af filament.** PrintMate ved, hvor længe hver slags kan ligge åben, og siger til, når en rulle bør tørres, med temperatur og timer. Tryk *Tørret*, når det er gjort.
+- 🏷️ **Mærker til rullerne.** Print et QR-mærke til hver rulle under **Filament**. Scan det med telefonen, så ser du, hvad der er tilbage, og kan sætte rullen i en printer med ét tryk. Et NFC-mærke kan bruges på samme måde.
 - ⚠️ **Besked før det går galt.** Få at vide, når en rulle snart er tom, eller når der mangler filament til det print, der kører.
 - 📋 **Printkø.** Læg prints i kø, så finder PrintMate en rulle, der rækker, en ledig printer og det billigste tidspunkt med [WattMate](https://github.com/Sipper2901/WattMate). Du får besked, når det er tid. Du starter selv printet.
+- 📦 **Bestillinger.** Skriv op, hvem der skal have hvad, prisen, fristen, og om det er betalt. Du får besked dagen før fristen, hvis det ikke er printet. Under **Pris** kan du lave en bestilling direkte fra salgsprisen.
 - 📷 **Kamera og pause.** Se printet på kortet og i beskeden, og sæt det på pause derfra, når printerens integration har kamera og knapper.
 - 🛑 **Gået i stå.** Få besked med det samme, når printeren selv går på pause.
 - 🎙️ **Spørg Assist:** *Hvor langt er printet?*, *Hvor meget filament er der tilbage?* eller *Sæt printeren på pause*.
@@ -97,5 +99,5 @@ Hændelsen `printmate_print_done` sendes, når et print er færdigt. Der er ogs�
 - **Salgsprisen er et regnestykke** og ikke rådgivning. Er du ikke momsregistreret, så skriv 0 i moms.
 - **Skønnet for en 3D-model** regner med 0,9 mm væg, bund og top og det fyld, du skriver. Støtte er ikke med, og timerne skriver du selv. Slice modellen for at få de rigtige tal.
 - Filer bliver læst på din skærm og ikke sendt nogen steder.
-- Kun administratorer kan ændre printere og indstillinger. Alle kan rette ruller og prints.
+- Kun administratorer kan ændre printere og indstillinger. Alle kan rette ruller, prints og bestillinger.
 - Alt bliver i dit hjem. PrintMate bruger ingen sky og ingen konto.
