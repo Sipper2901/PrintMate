@@ -12,6 +12,8 @@ from typing import Any
 
 MAX_SPOOLS, MAX_PRINTERS, MAX_PRINTS, MAX_FILES, MAX_SLOTS = 1000, 50, 2000, 300, 32
 ROW_ID = re.compile(r"^[0-9a-f]{12}$")
+PHOTO = re.compile(r"^[0-9a-f]{32}$")
+MAX_PHOTOS = 200  # de nyeste prints beholder deres billede
 COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # g pr. cm³. De samme tal står i text.js
 DENSITY = {
@@ -28,7 +30,7 @@ DRY = {
 }  # fmt: skip
 SETTINGS: dict[str, Any] = {
     "price": "", "kwh": 2.5, "phones": [], "labour": 0.0, "minutes": 0.0, "profit": 50.0,
-    "waste": 5.0, "vat": 25.0, "auto_shop": True, "voice": True, "dry": True,
+    "waste": 5.0, "vat": 25.0, "auto_shop": True, "voice": True, "dry": True, "photos": True,
 }  # fmt: skip
 MAX_WAIT = 20  # planlagte starter
 MAX_QUEUE = 50
@@ -561,6 +563,18 @@ class Book:
         self._tally(row, 1)
         return row
 
+    def set_photo(self, key: str, photo: str) -> None:
+        """Sæt et billede på printet, eller tag det af. De ældste billeder ryger ud."""
+        row = self.find_print(key)
+        row.pop("photo", None)
+        if photo:
+            row["photo"] = photo
+            for old in [p for p in self.prints if p.get("photo")][:-MAX_PHOTOS]:
+                del old["photo"]
+
+    def photos(self) -> set[str]:
+        return {p["photo"] for p in self.prints if p.get("photo")}
+
     def _tally(self, row: Mapping[str, Any], sign: int) -> None:
         """Hvor meget printeren har kørt i alt, også når gamle prints ryger ud af listen."""
         if (printer := self.printers.get(row["printer"])) is None:
@@ -595,6 +609,7 @@ class Book:
                     "spool": key,
                     "name": spool["name"] if spool else "",
                     "color": spool["color"] if spool else "#808080",
+                    "material": spool["material"] if spool else "",
                     "grams": round(amount, 2),
                     "cost": round(amount * self.rate(key), 4),
                 }
@@ -785,7 +800,7 @@ class Book:
         for name, top in {**tops, "vat": 100}.items():
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
-        for name in ("auto_shop", "voice", "dry"):
+        for name in ("auto_shop", "voice", "dry", "photos"):
             if name in raw:
                 new[name] = raw[name] is True
         self.settings = new
@@ -891,6 +906,41 @@ class Book:
                 out["lost"] += cost
         return {k: round(v, 2) for k, v in out.items()}
 
+    def stats(self) -> dict[str, list[dict[str, Any]]]:
+        """Hvor tit det går galt, for hvert materiale og hver printer.
+
+        Et print med to materialer tæller med i begge. Spildet er kun det materiales eget."""
+        out: dict[str, dict[str, dict[str, Any]]] = {"materials": {}, "printers": {}}
+
+        def add(where: str, name: str, failed: bool, use: list[dict[str, Any]]) -> None:
+            empty = {"name": name, "runs": 0, "failed": 0, "grams": 0.0, "lost": 0.0}
+            row = out[where].setdefault(name, empty)
+            row["runs"] += 1
+            if failed:
+                row["failed"] += 1
+                row["grams"] += sum(u["grams"] for u in use)
+                row["lost"] += sum(u["cost"] for u in use)
+
+        for row in self.prints:
+            failed = row["outcome"] == "failed"
+            parts: dict[str, list[dict[str, Any]]] = {}
+            for line in row["use"]:
+                # Prints fra før materialet blev husket: rullen ved det måske endnu
+                spool = self.spools.get(line["spool"]) or {}
+                if name := line.get("material") or spool.get("material"):
+                    parts.setdefault(name, []).append(line)
+            for name, use in parts.items():
+                add("materials", name, failed, use)
+            if printer := self.printers.get(row["printer"]):
+                add("printers", printer["name"], failed, row["use"])
+        return {
+            where: [
+                {**r, "grams": round(r["grams"], 1), "lost": round(r["lost"], 2)}
+                for r in sorted(rows.values(), key=lambda r: (-r["runs"], r["name"]))
+            ]
+            for where, rows in out.items()
+        }
+
     def public(self, now: datetime, zone: tzinfo) -> dict[str, Any]:
         """Til skærmen."""
         printers = []
@@ -924,6 +974,7 @@ class Book:
             "queue": self.queue,
             "settings": self.settings,
             "month": self.month(now, zone),
+            "stats": self.stats(),
             "rate": round(self.rate_now, 4),
             "now": _iso(now),
         }
@@ -950,6 +1001,7 @@ def _print(raw: Mapping[str, Any]) -> dict[str, Any]:
                 "spool": _text(u["spool"]),
                 "name": _text(u["name"]),
                 "color": u["color"] if COLOR.match(u["color"]) else "#808080",
+                "material": u["material"] if u.get("material") in DENSITY else "",
                 "grams": _number(u["grams"], 0, 100_000) or 0.0,
                 "cost": _number(u["cost"], 0, 1e7) or 0.0,
             }
@@ -960,4 +1012,5 @@ def _print(raw: Mapping[str, Any]) -> dict[str, Any]:
         "measured": bool(raw["measured"]),
         "wear": _number(raw["wear"], 0, 1e6) or 0.0,
         "outcome": raw["outcome"],
+        **({"photo": raw["photo"]} if PHOTO.match(str(raw.get("photo") or "")) else {}),
     }

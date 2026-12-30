@@ -24,7 +24,9 @@
 - 🧊 **See a 3D model before slicing.** Choose an STL or 3MF under **Price** and get a picture, dimensions and a rough estimate of filament and cost.
 - 🎨 **Several colours.** Up to 32 slots, such as an AMS or a Prusa XL with five heads.
 - 🔔 **A message on your phone** when a print is done, with cost and time.
-- 💾 **Export and import** of everything as one file.
+- 📷 **A picture of every print.** If the printer has a camera, a picture is taken when the print ends. You can also add one yourself.
+- 📊 **How often does it fail?** See for each material and printer how many prints have failed, and what it has cost.
+- 💾 **Export and import** of everything as one file. The pictures are only in the shared backup under ✨.
 - 🎨 **Your own look.** Tap the palette at the top and choose colour, style and light or dark. It follows you on every screen.
 
 ## Which printers?

@@ -33,6 +33,7 @@ from . import hub, mates
 from .book import DENSITY, Book, BookError
 from .const import BACKUP, DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import PrintMate, PrintMateEntry
+from .photos import MAX_PHOTO, picture_type
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = ["sensor"]
@@ -49,6 +50,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     for command in (ws_subscribe, ws_do):
         websocket_api.async_register_command(hass, command)
     hass.http.register_view(BackupView())
+    hass.http.register_view(PhotosView())
+    hass.http.register_view(PhotoView())
     _register_services(hass)
     return True
 
@@ -184,6 +187,11 @@ async def _remove_print(mate: PrintMate, data: dict[str, Any]) -> Any:
     return await _save(mate)
 
 
+async def _remove_photo(mate: PrintMate, data: dict[str, Any]) -> Any:
+    mate.book.set_photo(data["id"], "")
+    return await _save(mate)
+
+
 async def _settings(mate: PrintMate, data: dict[str, Any]) -> Any:
     mate.book.set_settings(data["settings"])
     return await _save(mate)
@@ -267,6 +275,7 @@ ACTIONS: dict[str, Action] = {
     "add_print": _add_print,
     "fix_print": _fix_print,
     "remove_print": _remove_print,
+    "remove_photo": _remove_photo,
     "settings": _settings,
     "import": _import,
     "find": _find,
@@ -363,6 +372,58 @@ class BackupView(HomeAssistantView):
             return self.json_message("backup", 400)
         mate.seen = book
         return self.json({"made": made, "spools": len(book.spools), "prints": len(book.prints)})
+
+
+# ---- billeder af prints ----
+
+
+class PhotosView(HomeAssistantView):
+    """Tag imod et billede til et print."""
+
+    url = "/api/printmate/photo"
+    name = "api:printmate:photos"
+
+    async def post(self, request: web.Request) -> web.Response:
+        if (mate := _mate(request.app[KEY_HASS])) is None:
+            return self.json_message("not_loaded", 404)
+        raw = bytearray()
+        async for chunk in request.content.iter_chunked(65536):
+            raw += chunk
+            if len(raw) > MAX_PHOTO:
+                return self.json_message("photo", 413)
+        if picture_type(bytes(raw)) is None:
+            return self.json_message("photo", 415)
+        try:
+            key = request.query.get("print", "")
+            mate.book.find_print(key)
+            mate.book.set_photo(key, await mate.photos.save(bytes(raw)))
+        except BookError as err:
+            return self.json_message(str(err), 400)
+        except OSError:
+            return self.json_message("failed", 500)
+        await mate.changed()
+        return self.json({"id": key})
+
+
+class PhotoView(HomeAssistantView):
+    """Vis et billede af et print."""
+
+    url = "/api/printmate/photo/{photo}"
+    name = "api:printmate:photo"
+
+    async def get(self, request: web.Request, photo: str) -> web.Response:
+        mate = _mate(request.app[KEY_HASS])
+        data = await mate.photos.read(photo) if mate and photo in mate.book.photos() else None
+        if data is None:
+            return self.json_message("gone", 404)
+        return web.Response(
+            body=data,
+            headers={
+                "Content-Type": picture_type(data) or "application/octet-stream",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, max-age=3600",
+            },
+        )
 
 
 # ---- handlinger ----

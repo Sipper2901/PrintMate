@@ -24,7 +24,9 @@
 - 🧊 **Se en 3D-model, før du slicer.** Vælg en STL eller 3MF under **Pris**, og få et billede, mål og et groft skøn over filament og pris.
 - 🎨 **Flere farver.** Op til 32 pladser, fx en AMS eller en Prusa XL med fem hoveder.
 - 🔔 **Besked på telefonen**, når et print er færdigt, med pris og tid.
-- 💾 **Eksport og import** af det hele som én fil.
+- 📷 **Billede af hvert print.** Har printeren et kamera, bliver der taget et billede, når printet er slut. Du kan også selv sætte et på.
+- 📊 **Hvor tit går det galt?** Se for hvert materiale og hver printer, hvor mange prints der er mislykket, og hvad det har kostet.
+- 💾 **Eksport og import** af det hele som én fil. Billederne er kun med i den samlede backup under ✨.
 - 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
 
 ## Hvilke printere?

@@ -315,3 +315,39 @@ def test_en_kaempe_fil_i_koeen_kan_hentes_fra_en_backup():
     book.enqueue({"name": "hus.gcode"})
     row = Book.restore(book.dump()).queue[0]
     assert (row["grams"], row["hours"]) == (100_000, 1000)
+
+
+def a_print(book, key, spool, grams=10, **more):
+    raw = {"printer": key, "name": "Vase", "start": NOW.isoformat(), "end": NOW.isoformat()}
+    return book.add_print({**raw, "use": [{"spool": spool, "grams": grams}], **more})["id"]
+
+
+def test_hvor_tit_det_gaar_galt() -> None:
+    book, key, a, b = setup()
+    for _ in range(3):
+        a_print(book, key, a)
+    a_print(book, key, a, 50, outcome="failed")
+    a_print(book, key, b)
+    book.remove_spool(a)  # materialet er husket på printet
+    pla, petg = book.stats()["materials"]
+    assert pla == {"name": "PLA", "runs": 4, "failed": 1, "grams": 50, "lost": 10}
+    assert (petg["name"], petg["runs"], petg["failed"], petg["lost"]) == ("PETG", 1, 0, 0)
+    assert [(r["name"], r["runs"]) for r in book.stats()["printers"]] == [("P1", 5)]
+    del book.prints[4]["use"][0]["material"]  # et print fra før
+    assert book.stats()["materials"][1]["name"] == "PETG"
+    again = Book.restore(json.loads(json.dumps(book.dump())))
+    assert again.stats()["materials"][0] == pla
+
+
+def test_kun_de_nyeste_billeder_bliver_gemt(monkeypatch) -> None:
+    monkeypatch.setattr("custom_components.printmate.book.MAX_PHOTOS", 2)
+    book, key, a, _ = setup()
+    ids = [a_print(book, key, a) for _ in range(3)]
+    for n, one in enumerate(ids):
+        book.set_photo(one, f"{n}" * 32)
+    assert book.photos() == {"1" * 32, "2" * 32} and "photo" not in book.prints[0]
+    assert Book.restore(book.dump()).photos() == book.photos()
+    book.set_photo(ids[2], "")
+    assert book.photos() == {"1" * 32}
+    with pytest.raises(BookError, match="gone"):
+        book.set_photo("nej", "")
