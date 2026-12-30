@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any
 
-from .fields import ROW_ID, BookError, date_of, new_id, number_of, text_of
+from .fields import ROW_ID, BookError, date_of, new_id, number_of, text_of, total
 
 MAX_ORDERS = 500
 OLD = 50  # så mange færdige kommer med på skærmen
@@ -20,6 +20,7 @@ def is_done(order: Mapping[str, Any]) -> bool:
 
 class Orders:
     orders: dict[str, dict[str, Any]]
+    prints: list[dict[str, Any]]
 
     def open_orders(self, data: Mapping[str, Any]) -> None:
         self.orders = data.get("orders") or {}
@@ -94,19 +95,30 @@ class Orders:
 
     def show_orders(self, today: date) -> dict[str, Any]:
         """Til skærmen: de åbne efter frist, så de nyeste færdige, og hvad der mangler betaling."""
+        spent: dict[str, list[float]] = {}  # hvad printene til hver bestilling har kostet
+        for row in self.prints:
+            if row.get("order"):
+                spent.setdefault(row["order"], []).append(total(row))
         rows = [
-            {**{k: v for k, v in o.items() if k != "told"}, "id": key, "done": is_done(o)}
+            {
+                **{k: v for k, v in o.items() if k != "told"},
+                "id": key,
+                "done": is_done(o),
+                "runs": len(spent.get(key, ())),
+                "cost": round(sum(spent.get(key, ())), 2),
+            }
             for key, o in self.orders.items()
         ]
         left = sorted((r for r in rows if not r["done"]), key=lambda r: r["due"] or "9999")
         done = sorted((r for r in rows if r["done"]), key=lambda r: r["made"], reverse=True)
         year = str(today.year)
+        paid = [r for r in rows if r["price"] and (r["paid"] or "").startswith(year)]
         return {
             "orders": left + done[:OLD],
             "owed": round(sum(r["price"] or 0 for r in rows if not r["paid"]), 2),
-            "earned": round(
-                sum(r["price"] or 0 for r in rows if (r["paid"] or "").startswith(year)), 2
-            ),
+            "earned": round(sum(r["price"] for r in paid), 2),
+            # Kun dem, der har et print på, for ellers kendes udgiften ikke
+            "profit": round(sum(r["price"] - r["cost"] for r in paid if r["runs"]), 2),
         }
 
     # --- backup ----------------------------------------------------------------------------

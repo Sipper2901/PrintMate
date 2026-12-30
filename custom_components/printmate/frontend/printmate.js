@@ -5,6 +5,7 @@ import { averageWatts, price } from "./calc.js";
 import { estimate, paint, readAny } from "./model.js";
 import { withLabels } from "./labels.js";
 import { withOrders } from "./orders.js";
+import { withParts } from "./parts.js";
 import { DENSITY, TEXT, say } from "./text.js";
 
 const REASONS = ["loose", "spaghetti", "clog", "runout", "warp", "shift", "stopped", "other"]; // de samme som i book.py
@@ -348,7 +349,7 @@ class Base extends HTMLElement {
       ${slots ? `<div class="slots">${p.slots.map((id, i) => {
         const s = this.spool(id);
         return `<button data-act="load" data-id="${esc(p.id)}" data-slot="${i}" aria-label="${this.t("slot", { n: i + 1 })}: ${esc(s ? s.name : say(this.lang, "emptySlot"))}">${this.dot(s)}<span>${s ? `${esc(s.name)}<br><small>${this.t("left", { n: this.num(s.left, 0) })}</small>` : this.t("emptySlot")}</span></button>`;
-      }).join("")}</div>` : ""}</div>`;
+      }).join("")}</div>${this.partsView(p)}` : ""}</div>`;
   }
 
   /** Kameraet og knapperne, mens der printes. */
@@ -374,7 +375,7 @@ class Base extends HTMLElement {
   }
 }
 
-const Page = withOrders(withLabels(Base));
+const Page = withParts(withOrders(withLabels(Base)));
 
 class PrintMatePanel extends Page {
   tab = "now";
@@ -491,7 +492,7 @@ class PrintMatePanel extends Page {
     this.onSave = async (data) => {
       const { job, ...print } = Object.fromEntries(data);
       if (row.file) await this.saveJob(); // så PrintMate også kender filen, når den starter
-      if (await this.do("enqueue", { print })) {
+      if (await this.do("enqueue", { print: { ...print, order: row.order || "" } })) {
         this.dialog.close();
         this.toast(say(this.lang, "enqueued"));
       }
@@ -632,6 +633,7 @@ class PrintMatePanel extends Page {
       ${isNew ? `<label>${this.t("printer")}<select name="printer">${this.options([["", say(this.lang, "none")], ...this.data.printers.map((x) => [x.id, x.name])], first)}</select></label><div class="two">${this.field("started", local(Date.now()), 'type="datetime-local" required')}${this.field("hours", "", 'inputmode="decimal"')}</div>` : ""}
       <label>${this.t("outcome")}<select name="outcome">${this.options([["done", say(this.lang, "done")], ["failed", say(this.lang, "failed")]], p.outcome || "done")}</select></label>
       <label id="why" ${p.outcome === "failed" ? "" : "hidden"}>${this.t("why")}<select name="reason">${this.options([["", say(this.lang, "whyNone")], ...REASONS.map((r) => [r, say(this.lang, `r_${r}`)])], p.reason || "")}</select></label>
+      ${this.orderPick(p.order)}
       <h3>${this.t("usedFilament")}</h3><div class="lines">${use.map((u) => this.useLine(u.spool, u.grams, u.name)).join("")}</div><button class="btn" type="button" data-act="add-line" style="margin-top:8px">＋ ${this.t("addLine")}</button>
       ${isNew ? "" : `<div id="photo"></div>`}<p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div>
       ${isNew ? "" : `<div class="acts"><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}" data-back="1">${this.t("removeBack")}</button><button class="btn bad" type="button" data-act="remove_print" data-id="${esc(p.id)}">${this.t("removeKeep")}</button></div>`}</form>`, isNew ? null : () => this.drawPhoto(p.id));
@@ -650,6 +652,7 @@ class PrintMatePanel extends Page {
     }
     this.onSave = async (data) => {
       const row = { name: data.get("name"), outcome: data.get("outcome"), reason: data.get("reason"), use: this.lines(data) };
+      if (data.has("order")) row.order = data.get("order");
       let ok;
       if (isNew) {
         const start = new Date(data.get("started"));
@@ -938,7 +941,11 @@ class PrintMatePanel extends Page {
     else if (act === "label") this.label(id);
     else if (act === "labels") this.printLabels(this.matching());
     else if (act === "print-label") this.printLabels([this.spool(id)].filter(Boolean));
-    else if (act === "new-order") this.orderForm({});
+    else if (act === "new-part") this.partForm({ printer: id });
+    else if (act === "edit-part") this.partForm(this.data.parts.find((p) => p.id === id));
+    else if (act === "fresh_part") {
+      if (this.armed(el)) this.do(act, { id }).then((ok) => ok && this.dialog.close());
+    } else if (act === "new-order") this.orderForm({});
     else if (act === "edit-order") this.orderForm(this.data.orders.find((o) => o.id === id));
     else if (act === "order-next") this.do("order_state", { id, state: data.what });
     else if (act === "order-paid") this.do("order_paid", { id, paid: true });
@@ -946,7 +953,7 @@ class PrintMatePanel extends Page {
     else if (act === "price-order") {
       const count = Math.max(1, parseInt(this.main.querySelector("#calc").elements.count.value, 10) || 1);
       this.orderForm({ name: this.sliced ? this.sliced.name.replace(/(\.(gcode|bgcode|gco|3mf))+$/i, "") : "", count, price: this.sale ? Math.round(this.sale * 100) / 100 : null });
-    } else if (act === "queue-order") this.queueForm({ name: (this.data.orders.find((o) => o.id === id) || {}).name });
+    } else if (act === "queue-order") this.queueForm({ order: id, name: (this.data.orders.find((o) => o.id === id) || {}).name });
     else if (act === "new-print") this.printForm({});
     else if (act === "stats") this.statsOpen = !this.statsOpen; // så den bliver åben, når der tegnes igen
     else if (act === "remove_photo") {
@@ -978,7 +985,7 @@ class PrintMatePanel extends Page {
     else if (act === "backup") this.backup();
     else if (act === "export") this.download("/api/printmate/backup");
     else if (act === "import" && (id === "add" || this.armed(el))) this.useBackup(id, el);
-    else if (["remove_spool", "remove_printer", "remove_print", "remove_job", "remove_order"].includes(act) && this.armed(el)) {
+    else if (["remove_spool", "remove_printer", "remove_print", "remove_job", "remove_order", "remove_part"].includes(act) && this.armed(el)) {
       this.do(act, { id, back: !!data.back }).then((ok) => {
         if (ok && this.dialog.open) this.dialog.close();
       });

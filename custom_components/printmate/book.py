@@ -9,8 +9,9 @@ from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from .fields import ROW_ID, BookError, date_of, new_id, number_of, text_of
+from .fields import ROW_ID, BookError, date_of, new_id, number_of, text_of, total
 from .orders import Orders
+from .parts import MAX_PARTS, Parts
 
 MAX_SPOOLS, MAX_PRINTERS, MAX_PRINTS, MAX_FILES, MAX_SLOTS = 1000, 50, 2000, 300, 32
 PHOTO = re.compile(r"^[0-9a-f]{32}$")
@@ -73,7 +74,7 @@ def grams(mm: float, density: float, diameter: float) -> float:
     return math.pi * (diameter / 2) ** 2 * mm / 1000 * density
 
 
-class Book(Orders):
+class Book(Orders, Parts):
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
     def __init__(self, data: Mapping[str, Any] | None = None) -> None:
@@ -87,6 +88,7 @@ class Book(Orders):
         # Printkøen: det, man har bedt om, og den rulle, printer og tid, det har fået
         self.queue: list[dict[str, Any]] = data.get("queue") or []
         self.open_orders(data)
+        self.open_parts(data)
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         # Hvad der er sagt om budgettet: {month: "2026-12", budget, over}
         self.budget_told: dict[str, Any] = data.get("budget_told") or {}
@@ -118,6 +120,7 @@ class Book(Orders):
             "waiting": self.waiting,
             "queue": self.queue,
             "orders": self.orders,
+            "parts": self.parts,
             "settings": self.settings,
             "budget_told": self.budget_told,
         }
@@ -259,6 +262,7 @@ class Book(Orders):
     def remove_printer(self, key: str) -> None:
         self.printer(key)
         del self.printers[key]
+        self.parts = {k: p for k, p in self.parts.items() if p["printer"] != key}
 
     def load(self, key: str, slot: int, spool: str) -> None:
         """Sæt en rulle i printeren. Den samme rulle kan kun sidde ét sted."""
@@ -481,6 +485,7 @@ class Book(Orders):
                 "kwh": run["kwh"] if run["metered"] else None,
                 "power": run["power"] if run["metered"] else None,
                 "outcome": outcome,
+                "order": run.get("order"),
             }
         )  # fmt: skip
 
@@ -539,6 +544,7 @@ class Book(Orders):
             "power": round(power or 0, 4),
             "measured": measured,
             "wear": round((printer["wear"] if printer else 0) * hours, 4),
+            "order": self._order_of(raw),
             **_result(raw),
         }
         use = self._uses(raw.get("use") or [])
@@ -546,7 +552,13 @@ class Book(Orders):
         row["use"] = use
         self.prints = [*self.prints, row][-MAX_PRINTS:]
         self._tally(row, 1)
+        self.wear_parts(row["printer"], end, hours)
         return row
+
+    def _order_of(self, raw: Mapping[str, Any]) -> str:
+        """Bestillingen, printet hører til. Den kan være slettet, mens der blev printet."""
+        key = str(raw.get("order") or "")
+        return key if key in self.orders else ""
 
     def set_photo(self, key: str, photo: str) -> None:
         """Sæt et billede på printet, eller tag det af. De ældste billeder ryger ud."""
@@ -621,6 +633,8 @@ class Book(Orders):
         self._take(row["use"], -1)
         self._take(use, 1)
         row.update(use=use, name=name or row["name"])
+        if "order" in raw and raw["order"] != row.get("order"):
+            row["order"] = self._order_of(raw)
         row.pop("reason", None)
         row.update(_result(raw))
 
@@ -637,6 +651,8 @@ class Book(Orders):
         if back:
             self._take(row["use"], -1)
             self._tally(row, -1)
+            start, end = _time(row["start"]), _time(row["end"])
+            self.wear_parts(row["printer"], end, (start - end) / timedelta(hours=1))
         self.prints = [p for p in self.prints if p["id"] != key]
 
     def low(self) -> list[str]:
@@ -710,6 +726,7 @@ class Book(Orders):
             "material": raw.get("material") if raw.get("material") in DENSITY else "PLA",
             "color": color if COLOR.match(color) else "",
             "many": colors > 1,  # flere farver bruger de ruller, der sidder i printeren
+            "order": self._order_of(raw),
             "printer": "",
             "spool": "",
             "at": None,
@@ -776,6 +793,7 @@ class Book(Orders):
             if row is None or (not name and self.printers[key]["file"]):  # navnet er på vej
                 return False
         run["queued"] = True
+        run["order"] = row.get("order") or ""
         self.queue = [r for r in self.queue if r is not row]
         return True
 
@@ -826,6 +844,8 @@ class Book(Orders):
                     "hours": number_of(printer["total"]["hours"], 0, 1e7) or 0.0,
                 }
                 book.printers[key] = new
+            book.restore_parts(raw.parts)
+            book.restore_orders(raw.orders)
             for job in raw.jobs.values():
                 book.save_job(job)
             book.prints = [_print(p) for p in raw.prints[-MAX_PRINTS:]]
@@ -840,7 +860,6 @@ class Book(Orders):
                     raise BookError("backup")
                 at = _iso(_time(row["at"]))
                 book.waiting.append({"id": row["id"], "name": text_of(row["name"], 200), "at": at})
-            book.restore_orders(raw.orders)
             book.set_settings(raw.settings)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as err:
             raise BookError("backup") from err
@@ -857,6 +876,7 @@ class Book(Orders):
                 if spool and (spool in taken or spool not in self.spools):
                     slots[i] = ""
                 taken.add(spool)
+        self.parts = {k: p for k, p in self.parts.items() if p["printer"] in self.printers}
 
     def go_on(self, old: Book) -> None:
         """Bogen er hentet fra en backup, men det, der printes, er nu og ikke dengang."""
@@ -874,6 +894,9 @@ class Book(Orders):
             raise BookError("full")
         if len(self.printers) + len(printers) > MAX_PRINTERS:
             raise BookError("full")
+        parts = {k: p for k, p in other.parts.items() if k not in self.parts}
+        if len(self.parts) + len(parts) > MAX_PARTS:
+            raise BookError("full")
         orders = self.new_orders(other)  # før noget bliver ændret: enten alt eller intet
         self.orders = {**self.orders, **orders}
         self.spools = {**self.spools, **spools}
@@ -882,6 +905,8 @@ class Book(Orders):
         for printer in printers.values():
             printer["slots"] = ["" if s in taken else s for s in printer["slots"]]
         self.printers = {**self.printers, **printers}
+        here = {k: p for k, p in parts.items() if p["printer"] in self.printers}
+        self.parts = {**self.parts, **here}
         self.jobs = {**other.jobs, **self.jobs}
         waits = {r["id"] for r in self.queue}
         self.queue += [r for r in other.queue if r["id"] not in waits][: MAX_QUEUE - len(waits)]
@@ -999,6 +1024,7 @@ class Book(Orders):
             "jobs": [{**j, "id": k} for k, j in reversed(self.jobs.items())],
             "waiting": self.waiting,
             "queue": self.queue,
+            "parts": self.show_parts(),
             **self.show_orders(now.astimezone(zone).date()),
             "settings": self.settings,
             "month": self.month(now, zone),
@@ -1014,10 +1040,6 @@ def _result(raw: Mapping[str, Any]) -> dict[str, str]:
         return {"outcome": "done"}
     reason = raw.get("reason")
     return {"outcome": "failed", **({"reason": reason} if reason in REASONS else {})}
-
-
-def total(row: Mapping[str, Any]) -> float:
-    return round(sum(u["cost"] for u in row["use"]) + row["power"] + row["wear"], 4)
 
 
 def _print(raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -1047,6 +1069,7 @@ def _print(raw: Mapping[str, Any]) -> dict[str, Any]:
         "power": number_of(raw["power"], -1e12, 1e12) or 0.0,
         "measured": bool(raw["measured"]),
         "wear": number_of(raw["wear"], 0, 1e12) or 0.0,
+        "order": text_of(raw.get("order")),
         **_result(raw),
         **({"photo": raw["photo"]} if PHOTO.match(str(raw.get("photo") or "")) else {}),
     }

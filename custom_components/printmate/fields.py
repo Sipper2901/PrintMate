@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
+from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
@@ -45,3 +46,8 @@ def date_of(value: Any) -> str | None:
 
 def new_id() -> str:
     return uuid.uuid4().hex[:12]
+
+
+def total(row: Mapping[str, Any]) -> float:
+    """Hvad et print har kostet: filament, strøm og slid."""
+    return round(sum(u["cost"] for u in row["use"]) + row["power"] + row["wear"], 4)

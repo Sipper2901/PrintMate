@@ -24,6 +24,7 @@ from homeassistant.util import slugify
 from . import copies, hub, mates, photos, post, printers, problems
 from .book import DRY, ENTITIES, HELPERS, Book, BookError, clean_name, total
 from .const import BACKUP, DOMAIN, EVENT_DONE, PANEL_URL, SIGNAL, STORAGE_KEY, STORAGE_VERSION
+from .parts import worn
 from .speak import Speak, listed
 from .undo import Undo
 
@@ -35,6 +36,7 @@ LENGTH = {"mm": 1, "cm": 10, "m": 1000}
 WHY = "PRINTMATE_WHY_"  # og så årsagen, et kolon og printet
 TAG = "printmate-"  # mærkerne på rullerne: den her og så rullens id
 HOLD, GO, DRIED = "PRINTMATE_HOLD_", "PRINTMATE_GO_", "PRINTMATE_DRIED_"  # knapperne på beskeden
+NEW = "PRINTMATE_NEW_"  # der er sat en ny dyse eller plade i
 AHEAD = timedelta(hours=24)  # så længe må et print i køen vente på billig strøm
 TRAY = re.compile(r"^AMS (\d+) Tray (\d+)$")
 SAY = {
@@ -72,6 +74,12 @@ SAY = {
     "order": ("{name} til {who}", "{name} for {who}"),
     "order_soon": ("Skal være klar: {order}", "Due soon: {order}"),
     "order_text": ("Fristen er {day}, og det er ikke printet.", "It is due {day} and not printed."),
+    "part": ("Skift {part}", "Replace {part}"),
+    "part_text": (
+        "Den har kørt {hours} timer i {printer}.",
+        "It has run {hours} hours in {printer}.",
+    ),
+    "part_did": ("Den er skiftet", "It's replaced"),
     "low": ("{spool} er næsten tom", "{spool} is almost empty"),
     "now": ("Start {name} nu", "Start {name} now"),
     "cheap": ("Nu er strømmen billigst.", "Power is at its cheapest now."),
@@ -147,7 +155,7 @@ class PrintMate:
         self.entry = entry
         self.book = Book()
         self.regrets = Undo(
-            lambda: self.book, ("spools", "printers", "prints", "jobs", "queue", "orders")
+            lambda: self.book, ("spools", "printers", "prints", "jobs", "queue", "orders", "parts")
         )
         self.photos = photos.Photos(hass)
         self.seen: Book | None = None  # en backup, der er set, men ikke valgt endnu
@@ -306,7 +314,16 @@ class PrintMate:
                     "url": f"/{PANEL_URL}",
                 }
             )
+        for key, part in self.book.parts.items():
+            if part["on"] and worn(part):
+                text = self.say("part", part=part["name"])
+                row = {"id": key, "icon": "🔩", "text": text, "level": "today"}
+                rows.append({**row, "note": self.part_note(part), "url": f"/{PANEL_URL}"})
         return rows
+
+    def part_note(self, part: dict[str, Any]) -> str:
+        name = self.book.printers[part["printer"]]["name"]
+        return self.say("part_text", hours=round(part["hours"]), printer=name)
 
     def order_name(self, order: dict[str, Any]) -> str:
         name = order["name"] if order["count"] == 1 else f"{order['count']} × {order['name']}"
@@ -331,6 +348,7 @@ class PrintMate:
         for order in self.book.orders.values():
             rows.append({"icon": "📦", "text": self.order_name(order), "words": order["note"],
                          "url": url})  # fmt: skip
+        rows += [{"icon": "🔩", "text": p["name"], "url": url} for p in self.book.parts.values()]
         return rows
 
     def week(self) -> list[dict[str, Any]]:
@@ -483,6 +501,11 @@ class PrintMate:
         if (key := action.removeprefix(DRIED)) != action:
             if key in self.book.spools:
                 await self.dried(key)
+            return
+        if (key := action.removeprefix(NEW)) != action:
+            if key in self.book.parts:
+                self.book.fresh_part(key, self.now)
+                await self.changed()
             return
         if action.startswith(WHY):
             reason, _, key = action.removeprefix(WHY).partition(":")
@@ -853,6 +876,7 @@ class PrintMate:
             work = self._snap(row["id"], printer["camera"])
             self.entry.async_create_background_task(self.hass, work, "printmate foto")
         await self.tell_low()
+        await self.tell_parts()
 
     async def _snap(self, key: str, camera: str) -> None:
         """Gem et billede af det færdige print."""
@@ -868,6 +892,15 @@ class PrintMate:
             title = self.say("low", spool=spool["name"])
             text = self.say("left", grams=max(round(spool["left"]), 0))
             await self._push(title, text, f"printmate-spool-{key}")
+
+    async def tell_parts(self) -> None:
+        """Dyser og plader, der har kørt så længe, som de må."""
+        rows = [(k, dict(self.book.parts[k])) for k in self.book.parts_due()]
+        for key, part in [(k, p) for k, p in rows if p["printer"] in self.book.printers]:
+            actions = [{"action": NEW + key, "title": self.say("part_did")}]
+            title = self.say("part", part=part["name"])
+            tag = f"printmate-part-{key}"
+            await self._push(title, self.part_note(part), tag, actions=actions)
 
     async def tell_damp(self) -> None:
         """Én gang om dagen: filament, der har suget fugt."""

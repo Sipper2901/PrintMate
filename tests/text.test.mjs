@@ -8,13 +8,13 @@ const root = new URL("../custom_components/printmate/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), "utf8");
 
 test("alle tekster findes på begge sprog og bliver brugt", () => {
-  const code = ["printmate", "orders", "labels"].map((x) => read(`frontend/${x}.js`)).join("\n");
+  const code = ["printmate", "orders", "labels", "parts"].map((x) => read(`frontend/${x}.js`)).join("\n");
   for (const [key, pair] of Object.entries(TEXT)) {
     assert.equal(pair.length, 2, key);
     assert.ok(pair.every(Boolean), key);
     const holes = (s) => (s.match(/\{\w+\}/g) || []).sort().join();
     assert.equal(holes(pair[0]), holes(pair[1]), key);
-    if (/^(e|f|c|why|r|h|o)_/.test(key) || key === "cardTitle") continue; // sat sammen af to dele, eller kortets opsætning
+    if (/^(e|f|c|why|r|h|o|p)_/.test(key) || key === "cardTitle") continue; // sat sammen af to dele, eller kortets opsætning
     assert.ok(code.includes(`"${key}"`), `${key} bruges ikke`);
   }
   for (const [, key] of code.matchAll(/this\.t\("(\w+)"/g)) assert.ok(TEXT[key], key);
@@ -33,7 +33,7 @@ test("materialer er de samme som i Python", () => {
   assert.deepEqual(read("services.yaml").match(/options: \[(.*)\]/)[1].split(", "), Object.keys(DENSITY));
 });
 test("fejlkoder har en tekst", () => {
-  for (const file of ["book.py", "fields.py", "orders.py", "__init__.py", "coordinator.py"]) for (const [, key] of read(file).matchAll(/BookError\("(\w+)"\)/g)) assert.ok(TEXT[`e_${key}`], key);
+  for (const file of ["book.py", "fields.py", "orders.py", "parts.py", "__init__.py", "coordinator.py"]) for (const [, key] of read(file).matchAll(/BookError\("(\w+)"\)/g)) assert.ok(TEXT[`e_${key}`], key);
   for (const file of ["slice.js", "model.js"]) for (const [, key] of read(`frontend/${file}`).matchAll(/new Error\("(\w+)"\)/g)) assert.ok(TEXT[`f_${key}`], key);
 });
 test("pris", () => {
