@@ -152,3 +152,11 @@ The event `printmate_print_done` is sent when a print is done. There are also se
 - Files are read on your screen and not sent anywhere.
 - Only administrators can change printers and settings. Everyone can edit spools and prints.
 - Everything stays in your home. PrintMate uses no cloud and no account.
+
+## Get started with ✨
+
+Select **Get started** to try a fictional day and choose beginner or expert view in the shared menu. Use **Personalize** to adjust it later.
+
+**Together** combines today's agenda, urgent updates and your due PostMate tasks. Link your account to a person to see your tasks. See drinks for planned meals or choose a guest menu. Enter runtime, kWh and a deadline for a WattMate price estimate for cooking or printing. Nothing starts automatically. Check spare part and model name matches manually. FixMate tasks appear in RoomMate rooms linked to the relevant area. Update connected apps for all suggestions.
+
+**My data** can copy your layout, portion samples, models, work list, stock and projects between devices. Compare copies, save a selected list to your account and download it on another device in the same installation. Reopen the list. Transfers are manual and replace the entire selected copy.
