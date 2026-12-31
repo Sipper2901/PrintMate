@@ -403,7 +403,7 @@ class PrintMatePanel extends Page {
     const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : { now: () => this.overview(), filament: () => this.shelf(), prints: () => this.history(), calc: () => this.calcView() }[this.tab]();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>🖨️ PrintMate</h1>
-        <button data-act="planner" aria-label="${this.lang ? "Print check" : "Printtjek"}" title="${this.lang ? "Print check" : "Printtjek"}">📋</button>
+        <button data-act="planner" ${this.data ? "" : "disabled"} aria-label="${this.lang ? "Print check" : "Printtjek"}" title="${this.lang ? "Print check" : "Printtjek"}">📋</button>
         <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>
         ${this.data && this.admin ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
