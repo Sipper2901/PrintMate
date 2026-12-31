@@ -1,3 +1,4 @@
+import { openPlanner } from "./planner.js";
 // PrintMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
 import { dress, follow, lookCss, lookTitle, openLook, wear } from "./look.js";
 import { hubTitle, offerUndo, openHub } from "./hub.js";
@@ -402,6 +403,7 @@ class PrintMatePanel extends Page {
     const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : { now: () => this.overview(), filament: () => this.shelf(), prints: () => this.history(), calc: () => this.calcView() }[this.tab]();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>🖨️ PrintMate</h1>
+        <button data-act="planner" ${this.data ? "" : "disabled"} aria-label="${this.lang ? "Print check" : "Printtjek"}" title="${this.lang ? "Print check" : "Printtjek"}">📋</button>
         <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>
         ${this.data && this.admin ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
@@ -933,6 +935,7 @@ class PrintMatePanel extends Page {
       this.tab = id;
       this.draw();
     } else if (act === "settings") this.settings();
+    else if (act === "planner") openPlanner(this);
     else if (act === "hub") openHub(this._hass);
     else if (act === "enqueue") this.queueForm({});
     else if (act === "enqueue-file") this.queueForm({ name: this.sliced.name, hours: this.sliced.seconds / 3600, grams: this.sliced.grams.reduce((a, b) => a + b, 0), file: true });
