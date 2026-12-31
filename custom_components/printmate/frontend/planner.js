@@ -6,10 +6,33 @@ export function difference(a,b) {
   return sum*400/(a.length*3*255);
 }
 
+export function printAdvice(prints,spools) {
+  const uses=new Map(), failures=new Map();
+  for(const p of prints.slice(0,100)) {
+    if(p.outcome==="failed" && p.reason) failures.set(p.reason,(failures.get(p.reason)||0)+1);
+    const sums=new Map();
+    for(const u of p.use||[]) if(u.grams>0) sums.set(u.spool,(sums.get(u.spool)||0)+u.grams);
+    for(const [id,n] of sums) uses.set(id,[...(uses.get(id)||[]),n]);
+  }
+  const low=[];
+  for(const s of spools) {
+    const samples=uses.get(s.id);
+    if(!samples || samples.length<3 || !Number.isFinite(s.left)) continue;
+    const mean=samples.reduce((a,b)=>a+b)/samples.length;
+    if(s.left<2*mean) low.push({s,mean,count:samples.length});
+  }
+  return {low:low.sort((a,b)=>a.s.left/a.mean-b.s.left/b.mean)[0],reason:[...failures].sort((a,b)=>b[1]-a[1])[0]};
+}
+
 export function openPlanner(app) {
   const h=app._hass;
-  const {section,t,node,input,select,live,notes,button,dialog}=panel(h,app.lang?"Print check":"Printtjek",!app.lang);
+  const {section,t,node,input,select,live,notes,button,dialog,advice}=panel(h,app.lang?"Print check":"Printtjek",!app.lang);
   const {spools,printers}=app.data;
+  const {low,reason}=printAdvice(app.data.prints||[],spools);
+  advice("print",[
+    low && ["stock",low.s.name+" · "+low.s.left.toFixed(1)+" g",t("Under to typiske print tilbage. Gns. ","Less than two typical prints left. Mean ")+low.mean.toFixed(1)+" g / "+low.count+t(" registrerede print"," recorded prints")],
+    reason && ["failure",app.t("r_"+reason[0]),t("Hyppigste registrerede fejl i viste print · ","Most frequent recorded failure in listed prints · ")+reason[1]+t(". Tjek kalibrering før næste print.",". Review calibration before printing again.")],
+  ],t("Ingen fejlårsag eller forventet mangel med nok historik.","No recorded failure reason or predicted shortage with enough history."));
   const box=section(t("Inden start","Before starting"));
   if(spools.length) {
     const spool=select(box,t("Spole","Spool"),spools.map(s=>s.name+" · "+s.material));
@@ -20,7 +43,11 @@ export function openPlanner(app) {
       const left=spools[spool.selectedIndex].left;
       if(!Number.isFinite(left)) return t("Ukendt rest","Remaining amount unknown");
       const diff=left-Math.ceil(need.value*(1+reserve.value/100));
-      return (diff<0?t("Mangler ","Short by "):t("Tilovers ","Remaining "))+Math.abs(diff).toFixed(1)+" g";
+      const chosen=spools[spool.selectedIndex], grams=Math.ceil(need.value*(1+reserve.value/100));
+      const rate=s=>s.price/s.net;
+      const cheaper=spools.filter(s=>s.material===chosen.material && s.left>=grams && s.net>0 && s.price>0 && rate(s)<rate(chosen)).sort((a,b)=>rate(a)-rate(b))[0];
+      const saving=cheaper && chosen.net>0 ? t(" · Tjek kompatibilitet med "," · Verify compatibility with ")+cheaper.name+t(" · mulig besparelse "," · potential saving ")+app.money(grams*(rate(chosen)-rate(cheaper))) : "";
+      return (diff<0?t("Mangler ","Short by "):t("Tilovers ","Remaining "))+Math.abs(diff).toFixed(1)+" g"+saving;
     });
   } else node(box,"p",t("Tilføj en spole for at kontrollere mængden.","Add a spool to check quantity."));
   const guide=section(t("Kalibrering","Calibration"));
