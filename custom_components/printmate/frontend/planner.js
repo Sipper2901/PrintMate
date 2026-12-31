@@ -105,4 +105,23 @@ export function openPlanner(app) {
     });
   }
   notes(section(t("Modelbibliotek","Model library"),"notes"),t("Model, profil og filnavn","Model, profile and file name"),"print.models");
+
+  const cost=section(t("Pris pr. vellykket print","Cost per successful print"),"cost");
+  const grams=input(cost,t("Materiale inkl. støtte (g)","Material with supports (g)"),100,"number");
+  const priced=spools.find(s=>s.net>0 && s.price>0);
+  const kg=input(cost,t("Pris pr. kg","Price per kg"),priced?+(1000*priced.price/priced.net).toFixed(2):"","number");
+  const duration=input(cost,t("Timer","Hours"),1,"number");
+  const watts=input(cost,t("Gennemsnitlig effekt (W)","Average power (W)"),"","number");
+  const electricity=input(cost,t("Pris pr. kWh","Price per kWh"),"","number");
+  const wear=input(cost,t("Slid pr. time","Wear per hour"),0,"number");
+  const done=(app.data.prints||[]).filter(p=>["failed","success","ok","done"].includes(p.outcome));
+  const failures=done.filter(p=>p.outcome==="failed").length;
+  const risk=input(cost,t("Forventet fejlprocent","Expected failure rate (%)"),done.length?Math.min(99,Math.round(100*failures/done.length)):0,"number");
+  risk.max="99";
+  node(cost,"small",t("Tjek spoleprisen. Skønnet regner fejl som hele forsøg.","Check spool pricing. Failed attempts count as full prints.")+(priced?" · "+priced.name:""));
+  live(cost,()=>{
+    const material=grams.value*kg.value/1000,power=duration.value*watts.value*electricity.value/1000,parts=duration.value*wear.value;
+    const total=material+power+parts;
+    return [t("Materiale ","Material ")+app.money(material),t("Strøm ","Power ")+app.money(power),t("Slid ","Wear ")+app.money(parts),t("Inkl. fejl ","Including failures ")+app.money(total/(1-risk.value/100))].join(" · ");
+  });
 }
