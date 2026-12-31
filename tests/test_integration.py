@@ -94,14 +94,22 @@ async def test_fra_printer_til_pris(hass, entry, hass_ws_client, freezer) -> Non
     for _ in range(60):
         freezer.tick(60)
         await mate._minute(mate.now)
+    old = mate
     # Overlever en genstart midt i printet
     assert await hass.config_entries.async_reload(entry.entry_id)
     mate = entry.runtime_data
+    # Forsinkede kald fra den gamle instans må ikke registrere printet en gang til.
+    await old.changed()
+    assert not old._watched
     hass.states.async_set(made["print_status"], "finish")
+    await old._minute(old.now)
+    await old._look(key)
+    assert not old.book.prints
     await hass.async_block_till_done()
     (row,) = mate.book.prints
     assert row["use"][0]["cost"] == 190 and row["kwh"] == pytest.approx(0.2, abs=0.01)
     assert row["power"] == pytest.approx(0.5, abs=0.02)
+    assert len(events) == 1
     assert events[0]["name"] == "Vase" and events[0]["grams"] == 950
     # Beskeden om printet og beskeden om, at rullen snart er tom
     assert len(sent) == 2 and "190.5" in sent[0].data["message"] and "Rød" in sent[1].data["title"]

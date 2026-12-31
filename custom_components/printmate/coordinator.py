@@ -160,6 +160,7 @@ class PrintMate:
         self.photos = photos.Photos(hass)
         self.seen: Book | None = None  # en backup, der er set, men ikke valgt endnu
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._closed = False
         self._watched: set[str] = set()
         self._stop_watch: CALLBACK_TYPE | None = None
         self._shopping = False
@@ -175,7 +176,7 @@ class PrintMate:
         self.book.back(self.now)
         await self.photos.tidy(self.book.photos(), start=True)
         self.watch()
-        self.entry.async_on_unload(self._unwatch)
+        self.entry.async_on_unload(self._close)
         self.entry.async_on_unload(async_track_time_change(self.hass, self._minute, second=0))
         self.entry.async_on_unload(async_dispatcher_connect(self.hass, mates.APPS, self._mates))
         pressed = self.hass.bus.async_listen("mobile_app_notification_action", self._pressed)
@@ -226,6 +227,8 @@ class PrintMate:
 
     async def changed(self) -> None:
         """Gem, og fortæl det til skærme og enheder."""
+        if self._closed:
+            return
         self.regrets.seal()
         self.watch()
         self.speak.listen()
@@ -742,7 +745,15 @@ class PrintMate:
     # --- følg printerne --------------------------------------------------------------------
 
     @callback
+    def _close(self) -> None:
+        """Allerede planlagte kald må ikke genstarte overvågningen efter genindlæsning."""
+        self._closed = True
+        self._unwatch()
+
+    @callback
     def watch(self) -> None:
+        if self._closed:
+            return
         wanted = {p[k] for p in self.book.printers.values() for k in (*ENTITIES, "meter") if p[k]}
         if wanted != self._watched:
             self._unwatch()
@@ -765,6 +776,8 @@ class PrintMate:
 
     async def _look(self, key: str) -> None:
         """Læs printeren nu. Er den startet eller færdig, så gem og sig til."""
+        if self._closed:
+            return
         printer = self.book.printers.get(key)
         if printer is None:
             return
@@ -809,6 +822,8 @@ class PrintMate:
         await self.changed()
 
     async def _minute(self, moment: datetime) -> None:
+        if self._closed:
+            return
         for key in list(self.book.printers):
             await self._look(key)
             printer = self.book.printers.get(key)
@@ -1092,6 +1107,8 @@ class PrintMate:
             data["image"] = image
         sent = 0
         for phone in self.book.settings["phones"]:
+            if self._closed:
+                break
             if not self.hass.services.has_service("notify", phone):
                 continue
             try:
