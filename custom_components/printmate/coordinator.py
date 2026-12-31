@@ -240,6 +240,10 @@ class PrintMate:
 
     # --- de andre Mate-apps ----------------------------------------------------------------
 
+    def model_names(self) -> list[str]:
+        rows = [*self.book.queue, *reversed(self.book.prints)]
+        return list(dict.fromkeys(row["name"] for row in rows if row.get("name")))[:200]
+
     @callback
     def join(self) -> None:
         self.entry.async_on_unload(
@@ -249,6 +253,7 @@ class PrintMate:
                 "PrintMate",
                 f"/{PANEL_URL}",
                 today=self.for_today,
+                model_names=self.model_names,
                 counts=self.counts,
                 setup=self.setup,
                 use_setup=self.use_setup,
