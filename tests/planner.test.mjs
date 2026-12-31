@@ -15,3 +15,12 @@ assert.equal(result.low.mean,20);
 assert.deepEqual(result.reason,["loose",3]);
 assert.equal(mod.printAdvice(rows.slice(1),[{id:"a",left:0}]).low,undefined);
 });
+
+test("Demoen bruger separate eksempler uden forbindelse til hjemmet", () => {
+  const one=mod.example(true), two=mod.example(false);
+  assert.equal(one.sample,true);
+  const h=one._hass||one._h;
+  assert.equal(h.callWS,undefined);
+  assert.equal(h.connection,undefined);
+  assert.notEqual(h.states,(two._hass||two._h).states);
+});

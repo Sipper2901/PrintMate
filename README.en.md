@@ -174,3 +174,7 @@ Before a shared restore, a separate verified copy of current app data is saved i
 Print check highlights low stock from at least three recorded prints per spool, frequent failures and cheaper spools of the same material. Verify profile and compatibility.
 
 Choose **Show first** or **Hide category** in the planner. Preferences are stored locally per user and can be reset. Suggestions use no external AI and send no notifications.
+
+## Customize the planner
+
+Open **Get started → Try demo** to practice with fictional data. Close the demo to return. **Beginner** collapses most sections and **Expert** opens all of them. Use ☆ next to a section to add a shortcut. Large text, high contrast and shortcuts are remembered for your account in this browser.

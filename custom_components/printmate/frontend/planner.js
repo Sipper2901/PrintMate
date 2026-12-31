@@ -24,16 +24,25 @@ export function printAdvice(prints,spools) {
   return {low:low.sort((a,b)=>a.s.left/a.mean-b.s.left/b.mean)[0],reason:[...failures].sort((a,b)=>b[1]-a[1])[0]};
 }
 
+export function example(da) {
+  const t=(dk,en)=>da?dk:en;
+  const h={states:{},user:{id:"example"},config:{time_zone:"UTC"}};
+
+  const spool={id:"a",name:t("Skovgrøn","Forest green"),left:105,net:1000,price:200,material:"PLA"};
+  return {sample:true,_hass:h,lang:!da,money:n=>n.toFixed(2)+" kr.",data:{printers:[],spools:[spool],
+    prints:[70,80,90].map(grams=>({use:[{grams,spool:"a"}],outcome:"done"}))}};
+}
+
 export function openPlanner(app) {
   const h=app._hass;
-  const {section,t,node,input,select,live,notes,button,dialog,advice}=panel(h,app.lang?"Print check":"Printtjek",!app.lang);
+  const {section,t,node,input,select,live,notes,button,dialog,advice}=panel(h,app.lang?"Print check":"Printtjek",!app.lang, {app:"PrintMate",sample:!!app.sample,start:["Tilføj en spole med restvægt og indtast modellens vægt fra sliceren.","Add a spool with its remaining weight and enter model weight from the slicer."],help:["Prøv 100 g og 10 % reserve. Kontrollér også materiale og dyse.","Try 100 g with a 10% reserve. Also check material and nozzle."],demo:danish=>openPlanner(example(danish))});
   const {spools,printers}=app.data;
   const {low,reason}=printAdvice(app.data.prints||[],spools);
   advice("print",[
     low && ["stock",low.s.name+" · "+low.s.left.toFixed(1)+" g",t("Under to typiske print tilbage. Gns. ","Less than two typical prints left. Mean ")+low.mean.toFixed(1)+" g / "+low.count+t(" registrerede print"," recorded prints")],
     reason && ["failure",app.t("r_"+reason[0]),t("Hyppigste registrerede fejl i viste print · ","Most frequent recorded failure in listed prints · ")+reason[1]+t(". Tjek kalibrering før næste print.",". Review calibration before printing again.")],
   ],t("Ingen fejlårsag eller forventet mangel med nok historik.","No recorded failure reason or predicted shortage with enough history."));
-  const box=section(t("Inden start","Before starting"));
+  const box=section(t("Inden start","Before starting"),"box");
   if(spools.length) {
     const spool=select(box,t("Spole","Spool"),spools.map(s=>s.name+" · "+s.material));
     const need=input(box,t("Model inkl. støtte (g)","Model with supports (g)"),"","number");
@@ -50,7 +59,7 @@ export function openPlanner(app) {
       return (diff<0?t("Mangler ","Short by "):t("Tilovers ","Remaining "))+Math.abs(diff).toFixed(1)+" g"+saving;
     });
   } else node(box,"p",t("Tilføj en spole for at kontrollere mængden.","Add a spool to check quantity."));
-  const guide=section(t("Kalibrering","Calibration"));
+  const guide=section(t("Kalibrering","Calibration"),"guide");
   for(const label of [t("Rengør den afkølede plade","Clean the cooled plate"),t("Kontrollér materiale og dyseprofil","Verify material and nozzle profile"),t("Nivellér efter producentens vejledning","Level following the manufacturer's guide"),t("Test første lag og kontrollér vedhæftning","Test first layer and check adhesion")]) {
     const row=node(guide,"div");
     const check=node(row,"input");
@@ -59,7 +68,7 @@ export function openPlanner(app) {
     check.setAttribute("aria-label",label);
     node(row,"span",label);
   }
-  const cam=section(t("Kameratjek","Camera check"));
+  const cam=section(t("Kameratjek","Camera check"),"cam");
   const cameras=printers.filter(p=>p.camera && h.states[p.camera]?.attributes.entity_picture);
   if(!cameras.length) node(cam,"p",t("Tilknyt et kamera til printeren.","Connect a printer camera."));
   else {
@@ -95,5 +104,5 @@ export function openPlanner(app) {
       finally { run.disabled=choice.disabled=false; }
     });
   }
-  notes(section(t("Modelbibliotek","Model library")),t("Model, profil og filnavn","Model, profile and file name"),"print.models");
+  notes(section(t("Modelbibliotek","Model library"),"notes"),t("Model, profil og filnavn","Model, profile and file name"),"print.models");
 }
